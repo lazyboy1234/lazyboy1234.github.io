@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cody Wong · AI systems &amp; agent infrastructure</title>
+  <meta name="description" content="Cody Wong builds multi-agent harnesses, Roblox Studio swarms, browser tools and interactive WebGL worlds. Explore his 2026 T3 Wrapped.">
+  <meta name="theme-color" content="#0c0d0f">
+  <link rel="canonical" href="https://lazyboy1234.github.io/">
+  <link rel="icon" href="assets/favicon.svg">
+  <script>
+    try { if (localStorage.getItem('cw.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch {}
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="bench.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="wrapped.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16V5q0-2 2-2h10"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="#top"><img width="29" height="29" src="assets/favicon.svg" alt="">Cody Wong</a>
+    <nav aria-label="Main"><a href="#work">Work</a><a href="#worlds">Worlds</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
+    <div class="tools">
+      <button id="command" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" aria-label="Open commands and navigation">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg><kbd>⌘ K</kbd>
+      </button>
+      <button id="theme" class="square" aria-label="Switch to light mode">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2 2m11.6 11.6 2 2m0-15.6-2 2M6.2 17.8l-2 2"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>
+      </button>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="name">
+      <div class="intro">
+        <div class="meta place">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 9h18m0 6H3"/></svg>
+          New York, NY <span>/</span> <time id="clock">ET</time>
+        </div>
+        <h1 id="name">Cody Wong<span>.</span></h1>
+        <p class="role">AI systems &amp; agent infrastructure engineer</p>
+        <p class="lead">I build multi-agent harnesses for <a href="https://github.com/lazyboy1234/roblox-agent-swarm">Roblox Studio swarms</a> and <a href="https://github.com/lazyboy1234/super-fast-agent-browser">browser tools</a>. I also make interactive <a href="#worlds">WebGL worlds</a>.</p>
+        <div class="actions">
+          <a class="btn primary" href="#work">See my work <svg aria-hidden="true"><use href="#down"/></svg></a>
+          <a class="btn" href="https://github.com/lazyboy1234">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+      <section id="wrapped" aria-labelledby="wrapped-title">
+        <div class="tape">
+          <h2 id="wrapped-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m5-9v14M12 2v20m5-17v14m5-10v6"/></svg>2026 T3 Wrapped</h2>
+          <span class="meta">Agent telemetry</span>
+        </div>
+        <div class="reading">
+          <p class="volume"><span data-stat="total">158.7B</span> <span class="unit">tokens</span><span class="sr">, exactly <span data-stat="exact">158,693,602,758</span></span></p>
+          <p class="cache"><strong><span data-stat="share">94.8%</span> cached</strong><br><span data-stat="saved">$651.6K</span> est. saved</p>
+        </div>
+        <div class="modes" role="tablist" aria-label="T3 Wrapped views" hidden>
+          <button role="tab" id="tab-activity" aria-selected="true" aria-controls="activity">Activity</button>
+          <button role="tab" id="tab-models" aria-selected="false" aria-controls="models" tabindex="-1">Models</button>
+          <button role="tab" id="tab-efficiency" aria-selected="false" aria-controls="efficiency" tabindex="-1">Efficiency</button>
+        </div>
+        <div class="screens" hidden>
+          <div id="activity" role="tabpanel" aria-labelledby="tab-activity">
+            <div class="plot">
+              <div class="peak">Dec 25 peak <strong><span data-stat="peak">12.24B</span></strong></div>
+              <div class="sticks" aria-hidden="true"></div>
+              <input id="scrub" type="range" min="0" max="51" value="51" step="1"
+                aria-label="Tokens per active day, UTC" aria-describedby="scrub-help">
+              <span id="scrub-help" class="sr">Use arrow keys for adjacent active days, Home for the first, End for the last.</span>
+            </div>
+            <div class="axis"><span>Sep 25</span><span><span data-stat="count">52</span> active days · UTC</span><span>Dec 25</span></div>
+            <div id="reading" role="tooltip" hidden><time></time><strong></strong></div>
+          </div>
+          <div id="models" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>
+            <ul aria-label="Top seven models by tokens"></ul>
+          </div>
+          <div id="efficiency" role="tabpanel" aria-labelledby="tab-efficiency" tabindex="0" hidden>
+            <ul aria-label="Token breakdown"></ul>
+            <p id="cache-note"></p>
+          </div>
+        </div>
+        <noscript><p>52 active days · Sep 25 to Dec 25 UTC<br>Peak: 12.24B tokens on Dec 25.</p></noscript>
+        <dl class="counts">
+          <div><dt>Sessions</dt><dd><span data-stat="sessions">15,322</span></dd></div>
+          <div><dt>Longest streak</dt><dd><span data-stat="streak">44</span> days</dd></div>
+          <div><dt>API turns</dt><dd><span data-stat="turns">1.14M</span></dd></div>
+        </dl>
+        <script id="usage" type="application/json">{"total":158693602758,"sessions":15322,"turns":1143065,"savings":651639.94,"streak":44,"days":[["2026-09-25",182903401],["2026-09-26",42120957],["2026-09-28",358518168],["2026-10-10",82637],["2026-11-04",91368462],["2026-11-05",97962558],["2026-11-06",185970374],["2026-11-07",8220522],["2026-11-12",253651907],["2026-11-13",231557110],["2026-11-14",569375315],["2026-11-15",863233179],["2026-11-16",406773607],["2026-11-17",484910525],["2026-11-18",602241633],["2026-11-19",1077714118],["2026-11-20",1704114208],["2026-11-21",1629413515],["2026-11-22",2100999185],["2026-11-23",3006817289],["2026-11-24",2014067209],["2026-11-25",2985742887],["2026-11-26",2928623619],["2026-11-27",2643900877],["2026-11-28",3283787203],["2026-11-29",4975980600],["2026-11-30",5010779586],["2026-12-01",8299254322],["2026-12-02",4785580509],["2026-12-03",1354630922],["2026-12-04",2874233743],["2026-12-05",5090167817],["2026-12-06",1341515112],["2026-12-07",1058723835],["2026-12-08",2131365757],["2026-12-09",3636910138],["2026-12-10",1969257333],["2026-12-11",2803564980],["2026-12-12",5875740879],["2026-12-13",7963112026],["2026-12-14",4087689297],["2026-12-15",1115708501],["2026-12-16",7307868546],["2026-12-17",5780921932],["2026-12-18",6077848522],["2026-12-19",12111733180],["2026-12-20",1609362400],["2026-12-21",3426618517],["2026-12-22",3700438033],["2026-12-23",9809826580],["2026-12-24",4497517669],["2026-12-25",12243181557]],"models":[["Opus 5.5",67544842943],["GPT-6.3 Astra",29625264100],["Opus 5.6",22525316972],["Haiku 5.5",11021490330],["GPT-6.2 Sol",9044565520],["Fable 5.2",7481552079],["Gemini 4 Neon",3944654607]],"tokens":{"cachedInputTokens":150384253147,"uncachedInputTokens":1378512531,"cacheCreationTokens":5445029336,"outputTokens":1485807744,"reasoningTokens":176024238}}</script>
+      </section>
+    </section>
+    <section id="work" aria-labelledby="systems">
+      <div class="section-head"><h2 id="systems">AI Infrastructure &amp; Agent Systems</h2><div class="line"></div></div>
+      <div class="featured-tools">
+        <article class="project">
+          <div class="tool-title"><svg aria-hidden="true" class="tool-icon" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v4m-7 4v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/></svg><h3><a data-project href="https://github.com/lazyboy1234/roblox-agent-swarm">roblox-agent-swarm <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Keep two agents from editing the same Roblox Studio script. Lease the instance, check the Luau and read it back through the MCP bridge.</p></div>
+          <span class="language">Python / Luau</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><svg aria-hidden="true" class="tool-icon" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><h3><a data-project href="https://github.com/lazyboy1234/agent-harness">agent-harness <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Run coding agents across models. Workspace claims prevent collisions, quota limits trigger a fallback, and every task needs test results.</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><svg aria-hidden="true" class="tool-icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M2 8h20M6 12l3 2.5L6 17m6 0h5"/></svg><h3><a data-project href="https://github.com/lazyboy1234/super-fast-agent-browser">super-fast-agent-browser <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Batch Chrome commands over CDP in a zero-dependency CLI. Across 40 successful runs, median input was 30,518 tokens.</p>
+            <div class="bench-link"><button data-study="oss" class="text-link" aria-haspopup="dialog">Explore benchmark →</button>
+              <a href="https://github.com/hashgraph-online/awesome-ai-plugins/pull/2231#issuecomment-8092004984">HOL Grade A · 91/100 ↗</a>
+            </div></div>
+          <span class="language">JavaScript</span>
+        </article>
+      </div>
+      <div class="library">
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/mcp-firewall">mcp-firewall <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Route calls to local MCP servers, load tools on demand and enforce access rules by role.</p></div>
+          <span class="language">JavaScript</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/token-wrapped">token-wrapped <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Generate a shareable year in review from local usage logs without uploading prompts.</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/luau-agent-eval">luau-agent-eval <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Audit generated Roblox Luau for unsafe code and export benchmark findings as SARIF.</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/agent-bench-arena">agent-bench-arena <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Replay 12 coding tasks and compare the first test result with the final one. Which agents can fix their own mistakes?</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/context-compactor">context-compactor <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Shrink long conversations while keeping reusable prompt prefixes intact for the cache.</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/swarm-visual-qa">swarm-visual-qa <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Catch shifted layouts and unexpected pixel changes in screens built by agents.</p></div>
+          <span class="language">Python</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/downloader-cli">downloader-cli <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Resume stalled downloads and inspect media streams as JSON with ffprobe.</p></div>
+          <span class="language">JavaScript</span>
+        </article>
+        <article class="project">
+          <div class="tool-title"><h3><a data-project href="https://github.com/lazyboy1234/style-skills">style-skills <svg aria-hidden="true"><use href="#arrow"/></svg></a></h3></div>
+          <div class="description"><p>Modular skill packs for visual direction, reference checks and workflow automation.</p></div>
+          <span class="language">Python</span>
+        </article>
+      </div>
+    </section>
+
+    <section id="worlds" aria-labelledby="world-title">
+      <div class="section-head"><h2 id="world-title">Interactive Worlds &amp; 3D Lab</h2><div class="line"></div></div>
+      <article class="feature">
+        <a class="print" aria-label="Play Don’t Scream in your browser" href="https://lazyboy1234.github.io/dont-scream-horror/">
+          <img src="assets/forest.svg" alt="Play Don’t Scream. A camper looks for the tower in the woods as a creature watches." width="2062" height="763">
+        </a>
+        <div class="caption-row">
+          <div>
+            <p class="meta">Camp Relay / Browser game</p>
+            <h3><a href="https://lazyboy1234.github.io/dont-scream-horror/">Don’t Scream ↗</a></h3>
+          </div>
+          <p>Find three batteries. Get the radio working. Try not to sneeze. The monster can hear you through your microphone.</p>
+          <button class="text-link" data-study="products" aria-haspopup="dialog">Game notes</button>
+        </div>
+      </article>
+
+      <article class="radio-feature">
+        <a href="radio/" aria-label="Rotate the Camp Relay radio in 3D">
+          <img src="radio/still.webp" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
+        </a>
+        <div>
+          <p class="meta">Prop study</p>
+          <h3><a href="radio/">Camp Relay R-03 ↗</a></h3>
+          <p>What do those batteries go in? I modeled a field radio down to the fabric behind the speaker grille.</p>
+          <a class="text-link" href="radio/">Turn it over</a>
+          <a class="text-link" download href="radio/camp-radio.glb">Download GLB ↓</a>
+        </div>
+      </article>
+
+      <div class="links">
+        <h3>More worlds</h3>
+        <div>
+          <a data-project href="https://lazyboy1234.github.io/aurelia/">Aurelia</a>
+          <a data-project href="https://github.com/lazyboy1234/buckshot-ai">Buckshot AI</a>
+          <a data-project href="https://github.com/lazyboy1234/afterwake">Afterwake</a>
+        </div>
+      </div>
+      <div class="links" id="roblox">
+        <h3>Research &amp; 3D</h3>
+        <div>
+          <a data-project href="https://github.com/lazyboy1234/outside-the-line">Outside the Line (1st Place, 2026 NYC Urban Data Datathon)</a>
+          <a data-project href="https://github.com/lazyboy1234/MBAS-Repository-">MBAS 3D tracking</a>
+          <a data-project href="https://github.com/lazyboy1234/roblox-model-skill">Modeling</a>
+          <a data-project href="https://github.com/lazyboy1234/roblox-vfx">VFX</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="upstream" aria-labelledby="upstream-title">
+      <div class="section-head"><h2 id="upstream-title">Upstream Open Source</h2><div class="line"></div></div>
+      <div class="contributions">
+        <div>
+          <h3 class="meta">Merged code fixes</h3>
+          <a href="https://github.com/openclaw/openclaw/pull/233415"><strong>OpenClaw #233415</strong> Stop Google streaming output after abort.</a>
+          <a href="https://github.com/martian56/redcell/pull/704"><strong>Redcell #704</strong> Honor saved provider API base for keyless models.</a>
+          <a href="https://github.com/flisk-sh/flisk-cli/pull/1402"><strong>flisk-cli #1402</strong> Forward AbortSignal across MCP commands.</a>
+          <h3 class="meta" style="margin-top:26px">Open fixes</h3>
+          <a href="https://github.com/amosblomqvist/learnharness/pull/1757"><strong>LearnHarness #1757</strong> Ignore an empty input’s line break.</a>
+          <a href="https://github.com/version-fox/vfox/pull/1213"><strong>vfox #1213</strong> Show which shell scope holds a version.</a>
+          <a href="https://github.com/msoedov/agentic_security/pull/774"><strong>Agentic Security #774</strong> Keep one-word replies intact.</a>
+        </div>
+        <div>
+          <h3 class="meta">Merged listings</h3>
+          <a href="https://github.com/hashgraph-online/awesome-ai-plugins/pull/2231"><strong>Awesome AI Plugins #2231</strong> Browser CLI</a>
+          <a href="https://github.com/TensorBlock/awesome-mcp-servers/pull/12713"><strong>TensorBlock #12713</strong> MCP browser automation</a>
+          <a href="https://github.com/Sagargupta16/awesome-mcp-servers/pull/1914"><strong>Sagargupta16 #1914</strong> MCP web browsing</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="about" class="split">
+      <h2>About me</h2>
+      <div>
+        <p class="bio">I build AI systems, developer tools, and browser graphics in New York. I focus on tools that make it easy to inspect what an agent changed, what it tested, and where it got stuck.</p>
+        <p class="aside">New York, NY</p>
+      </div>
+    </section>
+    <section id="contact" class="split">
+      <h2>Get in touch</h2>
+      <div class="contacts">
+        <div><a id="github" href="https://github.com/lazyboy1234">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a><button class="square" data-copy="github" aria-label="Copy GitHub URL"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
+        <div><a id="profile" href="https://linkedin.com/in/cody-wong-46a728312">LinkedIn <svg aria-hidden="true"><use href="#arrow"/></svg></a><button class="square" data-copy="profile" aria-label="Copy LinkedIn URL"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><span>© 2026 Cody Wong</span><a href="#top">Back to top <svg aria-hidden="true"><use href="#down"/></svg></a></footer>
+
+  <dialog id="study" aria-labelledby="study-title">
+    <div class="bar"><span class="meta" id="category"></span><button class="square dismiss" aria-label="Close case study" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+    <div class="page">
+      <h2 id="study-title"></h2>
+      <section id="oss" hidden>
+        <p class="summary">Which browser tool took the fewest input tokens to finish the same tasks?</p>
+        <a class="source" href="https://github.com/lazyboy1234/super-fast-agent-browser">super-fast-agent-browser ↗</a>
+        <details id="benchmark" open>
+          <summary>Explore the browser benchmark</summary>
+          <p>Seven tools solved all 20 tasks twice. The median input for my tool was 30,518 tokens, versus 61,612 for the runner-up. Speed tells a different story.</p>
+          <label>Task set <select id="dataset"><option value="all">All 20 tasks</option><option value="unseen">8 unseen tasks</option><option value="speed">3-step latency, no model</option></select></label>
+          <label>Metric <select id="metric"><option value="tokens_median">Median input tokens</option><option value="seconds_median">Median time (s)</option><option value="cost_mean">Mean cost (USD)</option><option value="load_tokens">Skill load (tokens)</option></select></label>
+          <ol id="chart" aria-live="polite"></ol>
+          <p id="chart-note"></p>
+          <a href="https://github.com/lazyboy1234/super-fast-agent-browser/blob/main/bench/METHOD.md">Read the methodology ↗</a>
+        </details>
+        <a class="source" href="https://github.com/hashgraph-online/awesome-ai-plugins/pull/2231#issuecomment-8092004984">HOL Plugin Scanner: Grade A, 91/100 ↗</a>
+      </section>
+
+      <section id="products" hidden>
+        <div class="controls" role="group" aria-label="Game">
+          <button data-product="camp" aria-pressed="true">Don’t Scream</button>
+          <button data-product="aurelia" aria-pressed="false">Aurelia</button>
+        </div>
+        <div id="camp">
+          <p class="summary">The worst time to cough is when you’re almost home.</p>
+          <p>I wanted the player to have a reason to hold their breath. A loud sound brings the stalker closer. After the third noise, it can catch you if you’re in reach and nothing blocks its path.</p>
+          <p>Don’t want to use a microphone? Choose <strong>Demo Mic</strong> and press Space or tap Noise.</p>
+          <a class="entry" href="https://lazyboy1234.github.io/dont-scream-horror/"><strong>Play Don’t Scream ↗</strong>Get the radio working before the stalker finds you.</a>
+          <a href="https://github.com/lazyboy1234/dont-scream-horror/blob/cb5aafa68875173a82f2b0c98f219a603b6cf1f6/game.js#L390-L427">See the noise and lunge code ↗</a>
+        </div>
+        <div id="aurelia" hidden>
+          <p class="summary">Give 100 settlers a billion years.</p>
+          <p>Aurelia is a browser simulation. Start a settlement, speed up time and see which parts of a civilization survive.</p>
+          <a class="source" href="https://lazyboy1234.github.io/aurelia/">Play Aurelia ↗</a>
+        </div>
+      </section>
+      <button class="next"></button>
+    </div>
+  </dialog>
+
+  <dialog id="terminal" aria-label="Command palette">
+    <form>
+      <span class="prompt" aria-hidden="true">&gt;_</span>
+      <input id="query" aria-describedby="keyboard" aria-label="Search or run a command" placeholder="Search commands" autocomplete="off" spellcheck="false" autocapitalize="none" autofocus>
+      <button class="square dismiss" type="button" aria-label="Close commands"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </form>
+    <div id="response" role="status"></div>
+    <div id="commands"></div>
+    <div class="legend" id="keyboard">↑ ↓ Navigate <span>↵ Run</span> <span>Esc Close</span></div>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>

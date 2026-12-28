@@ -1,0 +1,4 @@
+*.pdf binary
+
+radio/engine.min.js linguist-generated=true
+*.glb binary
