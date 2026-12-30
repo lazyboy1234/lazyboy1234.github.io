@@ -146,6 +146,22 @@
     '% of prompt tokens, ' +
     ((100 * tokens.cachedInputTokens) / data.total).toFixed(1) +
     '% of all tokens. Output includes reasoning.';
+
+  // What if the cache had missed? The saving shrinks in step with the hit rate, and what it no longer covers goes on the bill.
+  const drop = find('#hit-rate'), share = 100 * tokens.cachedInputTokens / data.total;
+  function reprice() {
+    const lost = drop.valueAsNumber / drop.max, hit = (share * (1 - lost)).toFixed(1) + '%', extra = data.savings * lost;
+    const sum = '+$' + (extra >= 1000 ? (extra / 1000).toFixed(1) + 'K' : Math.round(extra));
+    find('.bill strong').textContent = sum;
+    find('.bill span').textContent = lost === 1 ? 'more, with nothing cached' : lost ? 'on top of the real bill' : 'extra: this is the real bill';
+    find('.what-if output').textContent = hit;
+    find('.what-if').style.setProperty('--lost', lost);
+    drop.setAttribute('aria-valuetext', hit + ' cached, ' + sum + ' on the bill');
+  }
+  drop.addEventListener('input', reprice);
+  reprice();
+  find('.what-if').hidden = false;
+
   find('.volume').title = format(data.total) + ' tokens';
   find('.modes').hidden = find('.screens').hidden = false;
 })();

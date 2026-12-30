@@ -8,8 +8,9 @@
   }
 
   const TURN = Math.PI * 2;
-  const SCROLL = TURN; // the whole page is one turn around the hiker
-  const DRIFT = 0.085; // radians a second while idle: slow, visible 3D orbit (~74s per full turn)
+  const SCROLL = TURN; // the whole page is one turn around the plinth
+  // Where the camera stands in each chapter, in radians round the plinth, and how far it goes on while the chapter is read.
+  const VIEWS = { top: [-0.28], intro: [2.42, 0.2], work: [3.3, 0.3], worlds: [4.95, 0.3], last: [5.8, 0.2] };
   const FOLLOW = 7; // how closely the woods follow the scroll, 1/s
   const FASTEST = 3; // radians a second, however far a link jumps
 
@@ -25,7 +26,7 @@
   function engine(file, name) {
     return engines[file] ??= new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = `radio/${file}.min.js?v=20261230-6`;
+      script.src = `radio/${file}.min.js?v=20261230-7`;
       script.onload = () => window[name] ? resolve(window[name]) : reject(new Error(`${file} did not start`));
       script.onerror = () => reject(new Error(`${file} did not load`));
       document.head.append(script);
@@ -207,7 +208,7 @@
       still.hidden = true;
       buttons.forEach(button => button.hidden = false);
       if (track) {
-        setLoad(100, 'Entering clearing');
+        setLoad(100, 'Welcome');
         closeLoader(false);
       }
       settle();
@@ -294,13 +295,13 @@
           tuned = true;
         }
         on(canvas, 'webglcontextlost', () => fallback());
-        if (track) setLoad(52, 'Carving 3D woodcut clearing');
+        if (track) setLoad(52, 'Carving 3D woodcut diorama');
         const [T, build] = await parts;
         if (disposed) return;
         renderer = new T.WebGLRenderer({ canvas, context: gl, alpha });
         renderer.debug.checkShaderErrors = false; // every question about a shader holds the page until the card has answered
         scene = new T.Scene();
-        if (track) setLoad(66, 'Assembling 3D clearing');
+        if (track) setLoad(66, 'Setting the diorama down');
         view = await build(T, scene, renderer, { breathe: stretches(), smooth: !plain });
         if (disposed) return release();
         warming = true;
@@ -400,10 +401,9 @@
     button.setAttribute('aria-label', `${word} ${what}`);
   }
 
-  /* the woods behind the page */
+  /* the diorama behind the page */
   function woods(frame) {
     const page = document.documentElement;
-    const header = document.querySelector('header');
     const dock = document.querySelector('.dock');
     const toggle = dock.querySelector('[data-spin]');
     const pulses = [...document.querySelectorAll('[data-pulse]')];
@@ -413,11 +413,12 @@
     let reduced = motion.matches;
     let playing = !reduced, time = 0, age = 10, hover = 0, target = 0;
     let flow = 0, rush = 0, reach = 1; // how far down the page the woods have turned, how fast, and where the page ends
-    let roam = 0, pitch = 0, homing = false; // turned by hand and by the slow drift
-    let rest = 0.25, cruise = 0; // start the slow orbit almost right away
-    let grip, wide = 1, high = 1, boxes = [], columns = [], covered = 0, spot;
+    let roam = 0, pitch = 0, homing = false; // turned by hand
+    let rest = 0.25, cruise = 0, swing = 0; // the slow sway of a view left alone starts almost right away
+    let grip, wide = 1, high = 1, boxes = [], columns = [], keys = [], covered = 0, spot, seen;
+    const rail = [...document.querySelectorAll('.rail a')];
 
-    const tilt = (delta) => pitch = clamp(pitch + delta, -0.13, 0.16);
+    const tilt = (delta) => pitch = clamp(pitch + delta, -0.24, 0.5);
 
     // Where everything lies on the page. Read once per layout, so that scrolling reads nothing.
     function measure() {
@@ -432,13 +433,21 @@
       boxes = panels.map(box);
       columns = chapters.map((chapter) => {
         const { left, right, ...rows } = box(chapter);
-        const shift = right < wide * 0.75 ? right / wide / 2 : left > wide * 0.25 ? (left / wide - 1) / 2 : 0;
-        return { ...rows, shift, last: chapter.hasAttribute('data-last') };
+        const beside = right < wide * 0.75 ? 1 : left > wide * 0.25 ? -1 : 0, taken = beside > 0 ? right / wide : beside ? 1 - left / wide : 0;
+        return { ...rows, shift: beside * taken / 2, free: 1 - taken, id: chapter.id || 'last' };
       });
+      // The stops of the camera: it holds a view while its chapter is on the screen and swings on in the gap to the next.
+      const tall = Math.max(7.7, 6.7 * high / wide), across = tall * wide / high; // metres that resize() in camp-relay.js lets into the frame
+      keys = [{ at: 0, yaw: VIEWS.top[0], aside: 0, rise: wide < high ? 0.05 : 0.006, zoom: wide < high ? 1 : 0.93 }];
+      for (const { id, top, bottom, shift, free } of columns) {
+        const [yaw, more] = VIEWS[id], from = Math.max(keys[keys.length - 1].at + 1, top - high * 0.42), to = id === 'last' ? reach : Math.max(from + 1, bottom - high * 0.62);
+        const view = { aside: shift, rise: -0.03, zoom: clamp(free * across / 6.9, 0.5, 0.95) };
+        keys.push({ at: from, yaw, ...view }, { at: Math.max(from + 1, to), yaw: yaw + more, ...view });
+      }
       spot = dock.getBoundingClientRect();
       look();
     }
-    // The controls make way for whatever scrolls under them, and hidden woods stop drifting.
+    // The controls make way for whatever scrolls under them, and a hidden diorama stops swaying.
     function look() {
       const top = window.scrollY;
       let area = 0, under = false;
@@ -448,42 +457,43 @@
         under ||= a < spot.bottom + 8 && b > spot.top - 8 && box.left < spot.right + 4 && box.right > spot.left - 4;
       }
       covered = area / (wide * high);
+      let at = 0;
+      for (const { top: start } of columns) if (at < rail.length - 1 && top > start - high * 0.55) at++;
+      if (at !== seen) rail.forEach((link, i) => i === at ? link.setAttribute('aria-current', 'true') : link.removeAttribute('aria-current'));
+      seen = at;
       dock.classList.toggle('away', under && !dock.querySelector(':focus-visible'));
     }
-    // Beside a column of text the hiker stands in the middle of what it leaves open.
-    function aside() {
-      const home = ease(0.9, 0.995, flow / reach); // the last picture is the first one again
-      let sum = 0;
-      for (const { top, bottom, shift, last } of columns) {
-        const here = ease(top - high, top - high * 0.35, flow) * (last ? 1 - home : 1 - ease(bottom - high * 0.65, bottom, flow));
-        sum += shift * here;
-      }
-      return sum;
+    // Where the camera is at this point of the page: beside a column of text the diorama stands in the middle of what it leaves open.
+    function stop() {
+      let i = 0;
+      while (i < keys.length - 2 && keys[i + 1].at < flow) i++;
+      const a = keys[i], b = keys[i + 1] ?? a, t = ease(a.at, b.at, flow), between = (key) => a[key] + (b[key] - a[key]) * t;
+      return { yaw: between('yaw'), aside: between('aside'), rise: between('rise'), zoom: between('zoom') };
     }
     // Reduced motion: one still view per chapter instead of a turn.
     function chapter() {
       let place = 0;
-      for (const { top, last } of columns) if (window.scrollY > top - high * 0.7) place = last ? reach : top - high * 0.09;
+      for (const { top, id } of columns) if (window.scrollY > top - high * 0.7) place = id === 'last' ? reach : top - high * 0.3;
       return place;
     }
 
     function playback(value) {
       playing = value;
       grip.stop();
-      label(toggle, playing, 'Spiral', 'forest orbit');
+      label(toggle, playing, 'Play', 'diorama motion');
       toggle.dispatchEvent(new CustomEvent('playback', { bubbles: true, detail: playing }));
     }
 
     return stage(frame, {
-      alpha: false,
+      alpha: true,
       eager: true,
       track: true,
       engine: () => engine('engine-woods', 'WoodsEngine').catch(whole),
       buttons: [toggle, ...pulses],
-      make: () => import('./camp-relay.js?v=20261230-6').then(module => module.clearing),
+      make: () => import('./camp-relay.js?v=20261230-7').then(module => module.clearing),
       fit: (view, w, h) => {
         measure();
-        view.resize(w / h, header.offsetHeight / h, parseFloat(getComputedStyle(frame).minHeight) / h || 1);
+        view.resize(w / h);
       },
       bind(tools) {
         const { canvas, on, schedule } = tools;
@@ -506,7 +516,7 @@
           playback(!reduced);
           schedule();
         });
-        for (const button of pulses) on(button, 'click', () => {
+        const pulse = () => {
           if (!reduced || playing) age = 0;
           else { // one still ring, then none
             age = 1.1;
@@ -516,7 +526,14 @@
             }, 1800);
           }
           schedule();
+        };
+        for (const button of pulses) on(button, 'click', pulse);
+        on(document, 'keydown', e => {
+          if (e.key.toLowerCase() !== 'p' || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+          if (e.target.closest('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
+          pulse();
         });
+        new MutationObserver(schedule).observe(page, { attributeFilter: ['data-theme'] });
         on(window, 'scroll', () => {
           look();
           rest = Math.max(rest, 0.45);
@@ -582,14 +599,17 @@
             }
           } else {
             grip.coast(dt);
-            // Scrolling takes back a third of what drifting and dragging added, so every chapter keeps its view.
-            roam -= clamp(roam * 1.2, -0.35, 0.35) * Math.abs(flow - before) * SCROLL / reach;
+            // Scrolling takes back a part of what dragging added, so every chapter keeps its view.
+            roam -= clamp(roam * 1.6, -0.6, 0.6) * Math.abs(flow - before) * SCROLL / reach;
           }
           if (awake) {
             rest = Math.max(0, rest - dt);
-            cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-2.4 * dt)); // ease in and out of the drift
-            roam += DRIFT * cruise * dt;
-            if (!homing) pitch *= Math.exp(-0.3 * cruise * dt);
+            cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-2.4 * dt)); // ease in and out of the sway
+            swing += cruise * dt;
+            if (!homing) {
+              roam *= Math.exp(-0.12 * cruise * dt);
+              pitch *= Math.exp(-0.3 * cruise * dt);
+            }
           }
         }
         roam -= TURN * Math.round(roam / TURN);
@@ -602,7 +622,9 @@
         return grip.holding || grip.coasting || homing || flow !== goal || ringing ? 2 : awake ? 1 : 0;
       },
       pose(view) {
-        view.pose(view.turn + flow / reach * SCROLL + roam + hover * 0.034, pitch, time, hover, age, aside());
+        const { yaw, aside, rise, zoom } = stop();
+        view.theme(page.dataset.theme === 'light');
+        view.pose(yaw + roam + 0.13 * Math.sin(swing * 0.33) + hover * 0.034, pitch, time, hover, age, aside, rise, zoom);
       },
     });
   }

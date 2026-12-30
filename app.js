@@ -18,11 +18,11 @@
   clock();
   setInterval(clock, 15000);
 
-  const themeColors = { dark: '#0c0d0f', light: '#f9f9f7' };
+  const themeColors = { dark: '#090a0c', light: '#f7f5f0' };
   function applyTheme(theme) {
     if (root.dataset.theme !== theme) root.dataset.theme = theme;
     $('#theme').ariaLabel = 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode';
-    const color = themeColors[theme] || '#0c0d0f';
+    const color = themeColors[theme] || '#090a0c';
     const meta = $('meta[name=theme-color]');
     if (meta.content !== color) meta.content = color;
   }

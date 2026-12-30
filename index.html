@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Cody Wong · AI systems &amp; agent infrastructure</title>
   <meta name="description" content="Cody Wong builds multi-agent harnesses, Roblox Studio swarms, browser tools and interactive WebGL worlds. Explore his 2026 T3 Wrapped.">
-  <meta name="theme-color" content="#0c0d0f">
+  <meta name="theme-color" content="#090a0c">
   <link rel="canonical" href="https://lazyboy1234.github.io/">
   <link rel="icon" href="assets/favicon.svg">
   <link rel="preload" as="font" type="font/woff2" href="assets/geist.woff2" crossorigin>
-  <link rel="preload" as="script" href="radio/engine-woods.min.js?v=20261230-6">
-  <link rel="modulepreload" href="camp-relay.js?v=20261230-6">
+  <link rel="preload" as="script" href="radio/engine-woods.min.js?v=20261230-7">
+  <link rel="modulepreload" href="camp-relay.js?v=20261230-7">
   <script>
     document.documentElement.classList.add('js');
     try { if (localStorage.getItem('cw.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch {}
   </script>
   <style>
-    #loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:24px;background:#140d0a;color:#f4e7cd;opacity:1;transition:opacity .26s ease,visibility .26s ease}
-    :root[data-theme='light'] #loader{background:#f6efe4;color:#1b120e}
+    #loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:24px;background:#090a0c;color:#f4e7cd;opacity:1;transition:opacity .26s ease,visibility .26s ease}
+    :root[data-theme='light'] #loader{background:#f7f5f0;color:#1b120e}
     #loader.done{opacity:0;visibility:hidden;pointer-events:none}
     .loader-box{width:min(340px,100%);display:grid;gap:14px;justify-items:center;text-align:center}
     .loader-mark{width:64px;height:64px}
@@ -38,15 +38,15 @@
     @media (prefers-reduced-motion:reduce){.loader-ring{animation:none;opacity:.45}#loader{transition:none}#loader-bar{transition:none}}
   </style>
   <noscript><style>#loader{display:none!important}</style></noscript>
-  <link rel="stylesheet" href="styles.css?v=20261230-6">
-  <script type="module" async src="camp-relay.js?v=20261230-6"></script>
-  <script src="world-stage.js?v=20261230-6" defer></script>
-  <script src="bench.js?v=20261230-6" defer></script>
-  <script src="app.js?v=20261230-6" defer></script>
-  <script src="wrapped.js?v=20261230-6" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261230-7">
+  <script type="module" async src="camp-relay.js?v=20261230-7"></script>
+  <script src="world-stage.js?v=20261230-7" defer></script>
+  <script src="bench.js?v=20261230-7" defer></script>
+  <script src="app.js?v=20261230-7" defer></script>
+  <script src="wrapped.js?v=20261230-7" defer></script>
 </head>
 <body id="top">
-  <div id="loader" role="status" aria-live="polite" aria-label="Loading 3D woodcut forest">
+  <div id="loader" role="status" aria-live="polite" aria-label="Loading 3D woodcut diorama">
     <div class="loader-box">
       <svg class="loader-mark" viewBox="0 0 64 64" aria-hidden="true">
         <circle class="loader-ring" cx="32" cy="24" r="14" fill="none" stroke="#ff733e" stroke-width="1.6"/>
@@ -69,7 +69,7 @@
   </svg>
   <header>
     <a class="brand" href="#top"><img width="29" height="29" src="assets/favicon.svg" alt="" decoding="async">Cody Wong</a>
-    <nav aria-label="Main"><a href="#work">Work</a><a href="#worlds">Worlds</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
+    <nav aria-label="Main"><a href="#work">Work</a><a href="#worlds">Worlds</a><a href="#upstream">Open Source</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
     <div class="tools">
       <button id="command" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" aria-label="Open commands and navigation">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg><kbd>⌘ K</kbd>
@@ -84,19 +84,25 @@
   <div class="stage orbit woods" data-orbit="woods">
     <div class="viewport">
       <picture>
-        <source media="(max-aspect-ratio: 1/1)" srcset="assets/forest-3d-poster-tall.webp?v=20261230-6" width="900" height="1800">
-        <img loading="lazy" decoding="async" src="assets/forest-3d-poster.webp?v=20261230-6" alt="A hooded hiker shines a flashlight toward Camp Relay. Something tall and black grips the pine behind them." width="1950" height="1300">
+        <img loading="lazy" decoding="async" src="assets/diorama-still.webp?v=20261230-7" alt="A small round plinth of carved earth. A hooded hiker shines a flashlight past a radio beacon. Something tall and black, with a dish for a face, grips the pine behind them." width="957" height="1000">
       </picture>
       <script>document.currentScript.previousElementSibling.hidden = true;</script>
-      <canvas hidden tabindex="0" role="img" aria-label="Camp Relay at night. Scroll to circle the hiker. Drag or use the left and right arrow keys to look around. Home resets the view."></canvas>
+      <canvas hidden tabindex="0" role="img" aria-label="Camp Relay as a floating woodcut diorama: a hiker with a flashlight, a radio beacon, a pine and the listener behind it. Scroll to circle it. Drag or use the left and right arrow keys to look around. Home resets the view."></canvas>
     </div>
   </div>
-  <div class="dock" role="group" aria-label="3D forest">
+  <div class="dock" role="group" aria-label="3D diorama">
     <button hidden type="button" data-spin><span>Pause</span></button>
-    <button hidden type="button" data-pulse title="Send a pulse through the woods" aria-label="Send a pulse through the woods">
+    <button hidden type="button" data-pulse title="Send a pulse (P)" aria-label="Send a pulse from the hiker" aria-keyshortcuts="p">
       <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 9v2m4-6v10m4-13v16m4-13v10m4-6v2"/></svg><span>Pulse</span>
     </button>
   </div>
+
+  <nav class="rail" aria-label="Chapters">
+    <a href="#top" aria-current="true" aria-label="01 Top">01</a>
+    <a href="#intro" aria-label="02 Hi there and T3 Wrapped">02</a>
+    <a href="#work" aria-label="03 AI infrastructure">03</a>
+    <a href="#worlds" aria-label="04 Worlds and more">04</a>
+  </nav>
 
   <main id="main">
     <div class="opening">
@@ -151,6 +157,13 @@
             <ul aria-label="Token breakdown"></ul>
             <p id="cache-note"></p>
           </div>
+        </div>
+        <div class="what-if" hidden>
+          <label for="hit-rate">What if cache hit rate dropped?</label>
+          <p class="bill"><strong>+$0</strong> <span>on top of the real bill</span></p>
+          <div class="burn" aria-hidden="true"><i></i></div>
+          <input id="hit-rate" type="range" min="0" max="95" value="0" step="1">
+          <div class="ends" aria-hidden="true"><span>95% cached</span><output for="hit-rate">94.8%</output><span>0%</span></div>
         </div>
         <noscript><p>52 active days · Sep 25 to Dec 25 UTC<br>Peak: 12.24B tokens on Dec 25.</p></noscript>
         <dl class="counts">
@@ -245,7 +258,7 @@
       <article class="panel radio-feature">
         <div class="orbit receiver" data-orbit="radio">
           <div class="viewport">
-            <img loading="lazy" decoding="async" src="radio/still.webp?v=20261230-6" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
+            <img loading="lazy" decoding="async" src="radio/still.webp?v=20261230-7" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
             <canvas hidden tabindex="0" role="img" aria-label="Camp Relay field radio. Drag or use arrow keys to rotate. Home resets the view."></canvas>
           </div>
           <div class="orbit-bar">

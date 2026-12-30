@@ -11,7 +11,7 @@
 }
 :root {
   color-scheme: dark;
-  --bg: #0c0d0f;
+  --bg: #090a0c;
   --paper: #141518;
   --layer: #222327;
   --ink: #f6f6f5;
@@ -27,7 +27,7 @@
 }
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #f9f9f7;
+  --bg: #f7f5f0;
   --paper: #fff;
   --layer: #eeefeb;
   --ink: #161718;
@@ -274,29 +274,18 @@ kbd {
   max-width: 100%;
   height: 100dvh;
   overflow: hidden;
-  background: #1c1314;
 }
 .stage .viewport {
   height: 100lvh; /* so that a phone's address bar never cuts the picture anew */
   min-height: 100svh; /* what the bar leaves free: the picture is composed for that (world-stage.js reads it) */
 }
-/* `object-fit: cover` for the free part. The cut is the one that frame() in camp-relay.js makes. */
+/* The still stands where the diorama does while the page is at its top. */
 .stage img {
-  top: 70svh;
-  height: auto;
-  min-height: 100svh;
-  aspect-ratio: 3 / 2;
-  object-position: 7% 0;
-  transform: translateY(-70%);
-}
-@media (max-aspect-ratio: 1/1) {
-  .stage img {
-    top: 85svh;
-    min-height: 120svh; /* the last sixth of this still is ground, seen once the bar is gone */
-    aspect-ratio: 1 / 2;
-    object-position: 60% 0;
-    transform: translateY(-70.833%);
-  }
+  inset: 0;
+  width: 100%;
+  height: 100svh;
+  padding: var(--bar) 12px 84px;
+  object-fit: contain;
 }
 [data-spin]::before {
   content: '';
@@ -359,6 +348,44 @@ kbd {
   stroke-width: 2;
 }
 
+/* 01 to 04 down the right edge */
+.rail {
+  position: fixed;
+  top: 50%;
+  right: max(12px, env(safe-area-inset-right));
+  left: auto;
+  gap: 0;
+  z-index: 4;
+  display: grid;
+  width: 60px;
+  transform: translateY(-50%);
+}
+.rail a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  color: var(--muted);
+  font:
+    500 13px/1 Mono,
+    monospace;
+}
+.rail a:hover {
+  color: var(--ink);
+}
+.rail a[aria-current] {
+  color: var(--accent);
+  font-size: 15px;
+}
+.rail a[aria-current]::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  width: 2px;
+  height: 22px;
+  background: var(--accent);
+}
+
 /* What scrolls over them */
 main {
   position: relative;
@@ -384,8 +411,8 @@ main {
   align-items: center;
   gap: 11px;
   min-height: 46px;
-  padding: 0 18px;
-  border-radius: 4px;
+  padding: 0 20px;
+  border-radius: 5px;
   background: #f4e7cd;
   color: #1d130e;
   font-size: 15px;
@@ -407,13 +434,30 @@ main {
   }
 }
 .play-game {
-  background: #ff834e;
+  background: #ff733e;
 }
 .play-game:hover {
-  background: #ffab79;
+  background: #ff9a6d;
+}
+[data-theme='light'] .cue {
+  background: #161718;
+  color: #f7f5f0;
+}
+[data-theme='light'] .cue:hover {
+  background: #34363a;
+}
+[data-theme='light'] .opening .play-game {
+  background: #c8420f;
+  color: #fff;
+}
+[data-theme='light'] .opening .play-game:hover {
+  background: #a9360b;
+}
+:root:not([data-theme='light']) .opening a {
+  border-radius: 23px;
 }
 .opening a:focus-visible {
-  outline-color: #fff7e6;
+  outline-color: var(--ink);
 }
 .chapter {
   width: 600px;
@@ -436,7 +480,7 @@ footer {
   margin-right: var(--side);
 }
 #work {
-  width: clamp(620px, 55vw, 860px);
+  width: clamp(600px, 47vw, 860px);
 }
 #worlds,
 [data-last],
@@ -804,6 +848,65 @@ h3 {
   margin-top: 11px;
   color: var(--text);
   font-size: 13px;
+}
+.what-if {
+  margin: 14px 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--edge);
+}
+.what-if[hidden] {
+  display: none;
+}
+.what-if label {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 560;
+}
+.bill {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 3px 0 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.bill strong {
+  color: var(--accent);
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.burn {
+  height: 10px;
+  overflow: hidden;
+  background: var(--layer);
+  border-radius: 2px;
+}
+.burn i {
+  display: block;
+  height: 100%;
+  background: var(--flame);
+  transform: scaleX(max(0.004, var(--lost, 0)));
+  transform-origin: 0 50%;
+}
+#hit-rate {
+  display: block;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  accent-color: var(--flame);
+  cursor: ew-resize;
+}
+.ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font:
+    12px Mono,
+    monospace;
+}
+.ends output {
+  color: var(--ink);
 }
 .counts {
   margin: 0;
@@ -1361,10 +1464,40 @@ input:focus-visible {
     width: min(100% - 24px, 640px);
     margin-inline: auto;
   }
+  /* The columns cover the diorama here, so it turns in the open between them. */
+  .chapter,
   #intro,
   [data-last] {
-    margin-top: 24vh;
-    margin-top: 24svh;
+    margin-top: 52vh;
+    margin-top: 52svh;
+  }
+  #intro {
+    margin-top: 12vh;
+    margin-top: 12svh;
+  }
+  .rail { /* only ticks, in the gap beside the cards */
+    right: 0;
+    width: 12px;
+  }
+  .rail a {
+    height: 40px;
+    font-size: 0;
+  }
+  .rail a::after,
+  .rail a[aria-current]::after {
+    content: '';
+    position: absolute;
+    right: 4px;
+    width: 3px;
+    height: 24px;
+    background: var(--muted);
+  }
+  .rail a[aria-current] {
+    font-size: 0;
+  }
+  .rail a[aria-current]::after {
+    height: 32px;
+    background: var(--accent);
   }
   footer {
     margin-bottom: 28vh;
