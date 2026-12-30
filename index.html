@@ -8,22 +8,58 @@
   <meta name="theme-color" content="#0c0d0f">
   <link rel="canonical" href="https://lazyboy1234.github.io/">
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="preload" as="image" type="image/webp" href="assets/forest-3d-poster-tall.webp?v=20261230-5" media="(max-aspect-ratio: 1/1)" fetchpriority="high">
-  <link rel="preload" as="image" type="image/webp" href="assets/forest-3d-poster.webp?v=20261230-5" media="not all and (max-aspect-ratio: 1/1)" fetchpriority="high">
   <link rel="preload" as="font" type="font/woff2" href="assets/geist.woff2" crossorigin>
-  <link rel="preload" as="script" href="radio/engine-woods.min.js?v=20261230-5">
-  <link rel="modulepreload" href="camp-relay.js?v=20261230-5">
+  <link rel="preload" as="script" href="radio/engine-woods.min.js?v=20261230-6">
+  <link rel="modulepreload" href="camp-relay.js?v=20261230-6">
   <script>
+    document.documentElement.classList.add('js');
     try { if (localStorage.getItem('cw.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261230-5">
-  <script type="module" async src="camp-relay.js?v=20261230-5"></script>
-  <script src="world-stage.js?v=20261230-5" defer></script>
-  <script src="bench.js?v=20261230-5" defer></script>
-  <script src="app.js?v=20261230-5" defer></script>
-  <script src="wrapped.js?v=20261230-5" defer></script>
+  <style>
+    #loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:24px;background:#140d0a;color:#f4e7cd;opacity:1;transition:opacity .26s ease,visibility .26s ease}
+    :root[data-theme='light'] #loader{background:#f6efe4;color:#1b120e}
+    #loader.done{opacity:0;visibility:hidden;pointer-events:none}
+    .loader-box{width:min(340px,100%);display:grid;gap:14px;justify-items:center;text-align:center}
+    .loader-mark{width:64px;height:64px}
+    .loader-ring{transform-origin:32px 24px;animation:beacon 1.9s ease-out infinite}
+    .loader-ring.r2{animation-delay:.95s}
+    @keyframes beacon{0%{transform:scale(.45);opacity:.9}100%{transform:scale(1.65);opacity:0}}
+    .loader-kicker{font:500 11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:#ff733e}
+    :root[data-theme='light'] .loader-kicker{color:#be3b09}
+    .loader-row{width:100%;display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:500 13px/1.4 system-ui,-apple-system,sans-serif}
+    #loader-pct{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#ff733e;font-variant-numeric:tabular-nums}
+    :root[data-theme='light'] #loader-pct{color:#be3b09}
+    .loader-track{width:100%;height:6px;background:#2a1b14;border:1px solid #4a2c1e;border-radius:3px;overflow:hidden}
+    :root[data-theme='light'] .loader-track{background:#e5d9c7;border-color:#c8b69d}
+    #loader-bar{height:100%;width:100%;background:#ff733e;transform-origin:0 50%;transform:scaleX(.1);transition:transform .22s ease-out}
+    :root[data-theme='light'] #loader-bar{background:#be3b09}
+    #loader-skip{margin-top:4px;padding:8px 14px;border-radius:4px;background:#261812;border:1px solid #4a2c1e;color:#f4e7cd;font:500 12px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}
+    :root[data-theme='light'] #loader-skip{background:#fff;border-color:#c8b69d;color:#1b120e}
+    @media (prefers-reduced-motion:reduce){.loader-ring{animation:none;opacity:.45}#loader{transition:none}#loader-bar{transition:none}}
+  </style>
+  <noscript><style>#loader{display:none!important}</style></noscript>
+  <link rel="stylesheet" href="styles.css?v=20261230-6">
+  <script type="module" async src="camp-relay.js?v=20261230-6"></script>
+  <script src="world-stage.js?v=20261230-6" defer></script>
+  <script src="bench.js?v=20261230-6" defer></script>
+  <script src="app.js?v=20261230-6" defer></script>
+  <script src="wrapped.js?v=20261230-6" defer></script>
 </head>
 <body id="top">
+  <div id="loader" role="status" aria-live="polite" aria-label="Loading 3D woodcut forest">
+    <div class="loader-box">
+      <svg class="loader-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <circle class="loader-ring" cx="32" cy="24" r="14" fill="none" stroke="#ff733e" stroke-width="1.6"/>
+        <circle class="loader-ring r2" cx="32" cy="24" r="14" fill="none" stroke="#f4e7cd" stroke-width="1.2"/>
+        <circle cx="32" cy="24" r="3.2" fill="#ff733e"/>
+        <path d="M32 27v29M25 56l7-26 7 26M27.5 46h9M29.2 38h5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="loader-kicker">Cody Wong · Camp Relay 3D</div>
+      <div class="loader-row"><span id="loader-step">Loading 3D engine</span><span id="loader-pct">10%</span></div>
+      <div class="loader-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10"><div id="loader-bar"></div></div>
+      <button id="loader-skip" type="button" hidden>Enter site now</button>
+    </div>
+  </div>
   <a class="skip" href="#main">Skip to content</a>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
@@ -48,9 +84,10 @@
   <div class="stage orbit woods" data-orbit="woods">
     <div class="viewport">
       <picture>
-        <source media="(max-aspect-ratio: 1/1)" srcset="assets/forest-3d-poster-tall.webp?v=20261230-5" width="900" height="1800">
-        <img fetchpriority="high" src="assets/forest-3d-poster.webp?v=20261230-5" alt="A hooded hiker shines a flashlight toward Camp Relay. Something tall and black grips the pine behind them." width="1950" height="1300">
+        <source media="(max-aspect-ratio: 1/1)" srcset="assets/forest-3d-poster-tall.webp?v=20261230-6" width="900" height="1800">
+        <img loading="lazy" decoding="async" src="assets/forest-3d-poster.webp?v=20261230-6" alt="A hooded hiker shines a flashlight toward Camp Relay. Something tall and black grips the pine behind them." width="1950" height="1300">
       </picture>
+      <script>document.currentScript.previousElementSibling.hidden = true;</script>
       <canvas hidden tabindex="0" role="img" aria-label="Camp Relay at night. Scroll to circle the hiker. Drag or use the left and right arrow keys to look around. Home resets the view."></canvas>
     </div>
   </div>
@@ -208,7 +245,7 @@
       <article class="panel radio-feature">
         <div class="orbit receiver" data-orbit="radio">
           <div class="viewport">
-            <img loading="lazy" decoding="async" src="radio/still.webp?v=20261230-5" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
+            <img loading="lazy" decoding="async" src="radio/still.webp?v=20261230-6" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
             <canvas hidden tabindex="0" role="img" aria-label="Camp Relay field radio. Drag or use arrow keys to rotate. Home resets the view."></canvas>
           </div>
           <div class="orbit-bar">

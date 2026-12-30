@@ -1633,6 +1633,14 @@ input:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+#loader-skip:hover {
+  background: #3a2319;
+  border-color: #ff733e;
+}
+:root[data-theme='light'] #loader-skip:hover {
+  background: #f3ece0;
+  border-color: #be3b09;
+}
 @media (forced-colors: active) {
   .sticks i,
   .screens li i::before {

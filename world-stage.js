@@ -1,6 +1,11 @@
 (() => {
   'use strict';
-  if (!window.IntersectionObserver || !window.ResizeObserver) return;
+  if (!window.IntersectionObserver || !window.ResizeObserver) {
+    document.getElementById('loader')?.remove();
+    const s = document.querySelector('[data-orbit=woods] picture');
+    if (s) s.hidden = false;
+    return;
+  }
 
   const TURN = Math.PI * 2;
   const SCROLL = TURN; // the whole page is one turn around the hiker
@@ -20,13 +25,48 @@
   function engine(file, name) {
     return engines[file] ??= new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = `radio/${file}.min.js?v=20261230-5`;
+      script.src = `radio/${file}.min.js?v=20261230-6`;
       script.onload = () => window[name] ? resolve(window[name]) : reject(new Error(`${file} did not start`));
       script.onerror = () => reject(new Error(`${file} did not load`));
       document.head.append(script);
     });
   }
   const whole = () => engine('engine', 'RadioEngine');
+
+  // Opening screen progress: wired to real startup steps and always dismisses on ready, fallback, skip, or timeout.
+  const loaderEl = document.getElementById('loader');
+  const loaderBar = document.getElementById('loader-bar');
+  const loaderPct = document.getElementById('loader-pct');
+  const loaderStep = document.getElementById('loader-step');
+  const loaderSkip = document.getElementById('loader-skip');
+  const loaderTrack = loaderEl?.querySelector('[role="progressbar"]');
+  let loaderGone = false, loaderMax = 10;
+  function setLoad(pct, text) {
+    if (!loaderEl || loaderGone) return;
+    loaderMax = Math.max(loaderMax, Math.min(100, Math.round(pct)));
+    if (loaderBar) loaderBar.style.transform = `scaleX(${loaderMax / 100})`;
+    if (loaderPct) loaderPct.textContent = `${loaderMax}%`;
+    if (loaderTrack) loaderTrack.setAttribute('aria-valuenow', String(loaderMax));
+    if (text && loaderStep) loaderStep.textContent = text;
+  }
+  function closeLoader(revealStill) {
+    if (!loaderEl || loaderGone) return;
+    loaderGone = true;
+    clearTimeout(skipTimer);
+    clearTimeout(guardTimer);
+    if (revealStill) {
+      const still = document.querySelector('[data-orbit=woods] picture');
+      const canvas = document.querySelector('[data-orbit=woods] canvas');
+      if (still && canvas?.hidden) still.hidden = false;
+    }
+    loaderEl.classList.add('done');
+    const finish = () => { loaderEl.hidden = true; };
+    if (motion.matches) finish();
+    else setTimeout(finish, 280);
+  }
+  const skipTimer = loaderSkip ? setTimeout(() => { if (!loaderGone) loaderSkip.hidden = false; }, 2800) : 0;
+  const guardTimer = loaderEl ? setTimeout(() => closeLoader(true), 12000) : 0;
+  loaderSkip?.addEventListener('click', () => closeLoader(true));
 
   // Long work is done in short stretches, so that the page can scroll and answer in between.
   function stretches(most = 8) {
@@ -100,7 +140,7 @@
 
   // One 3D view over its still. It loads when it is nearly needed, draws only while it can be seen,
   // and without WebGL it leaves the still where it is.
-  function stage(frame, { engine, make, alpha, after, eager = false, buttons, bind, fit, step, pose }) {
+  function stage(frame, { engine, make, alpha, after, eager = false, track = false, buttons, bind, fit, step, pose }) {
     let canvas = frame.querySelector('canvas');
     const still = frame.querySelector('picture') ?? frame.querySelector('img');
     const events = new AbortController();
@@ -142,6 +182,7 @@
       canvas.hidden = true;
       still.hidden = false;
       buttons.forEach(button => button.hidden = true);
+      if (track) closeLoader(true);
       if (!warming) release();
       if (error) console.warn('3D preview unavailable:', error);
       settle();
@@ -165,6 +206,10 @@
       canvas.hidden = false;
       still.hidden = true;
       buttons.forEach(button => button.hidden = false);
+      if (track) {
+        setLoad(100, 'Entering clearing');
+        closeLoader(false);
+      }
       settle();
     }
     function draw(now) {
@@ -217,8 +262,8 @@
       if (!bound || disposed) return;
       const { clientWidth: w, clientHeight: h } = frame;
       if (!w || !h) return;
-      // Edges are smoothed four times over as it is: past 3.7 million pixels a fine screen shows no more, and only the card gets warm.
-      const area = w * h, ratio = Math.min(sharpest, window.devicePixelRatio || 1, Math.max(Math.sqrt(3.7e6 / area), Math.min(1, Math.sqrt(5.4e6 / area))));
+      // Cap high-DPI fill rate at 2.2M pixels so Retina laptops and phones stay crisp at 60 fps instead of overheating.
+      const area = w * h, ratio = Math.min(sharpest, window.devicePixelRatio || 1, Math.max(Math.sqrt(2.2e6 / area), Math.min(1, Math.sqrt(3.2e6 / area))));
       if (w === width && h === height && ratio === density) return;
       width = w;
       height = h;
@@ -233,11 +278,13 @@
     async function mount() {
       try {
         await after;
+        if (track) setLoad(18, 'Loading 3D engine & print sheets');
         const making = make(), parts = Promise.all([engine(), making]);
         parts.catch(() => {}); // heard of below
         // Asking for the card holds the page, so whatever can work beside it starts first, unless it is still on its way.
         await Promise.race([making.then(build => build.begun, () => {}), new Promise(resolve => setTimeout(resolve, 200))]);
         if (disposed) return;
+        if (track) setLoad(34, 'Opening WebGL2 graphics');
         const found = open(canvas, alpha), { gl, plain } = found;
         if (!gl) return fallback();
         canvas = found.canvas;
@@ -247,21 +294,25 @@
           tuned = true;
         }
         on(canvas, 'webglcontextlost', () => fallback());
+        if (track) setLoad(52, 'Carving 3D woodcut clearing');
         const [T, build] = await parts;
         if (disposed) return;
         renderer = new T.WebGLRenderer({ canvas, context: gl, alpha });
         renderer.debug.checkShaderErrors = false; // every question about a shader holds the page until the card has answered
         scene = new T.Scene();
+        if (track) setLoad(66, 'Assembling 3D clearing');
         view = await build(T, scene, renderer, { breathe: stretches(), smooth: !plain });
         if (disposed) return release();
         warming = true;
-        // Where the browser compiles shaders off the main thread, let it finish behind the still (bounded so no driver stalls).
+        if (track) setLoad(84, 'Compiling woodcut shaders');
+        // Where the browser compiles shaders off the main thread, let it finish behind the loader (bounded so no driver stalls).
         if (renderer.extensions.has('KHR_parallel_shader_compile')) {
           await Promise.race([renderer.compileAsync(scene, view.camera), new Promise(resolve => setTimeout(resolve, 3000))]);
         }
         warming = false;
         if (disposed) return release();
         if (gl.isContextLost()) return fallback();
+        if (track) setLoad(94, 'Drawing first frame');
         bind({ canvas, on, schedule });
         bound = true;
         resize();
@@ -426,9 +477,10 @@
     return stage(frame, {
       alpha: false,
       eager: true,
+      track: true,
       engine: () => engine('engine-woods', 'WoodsEngine').catch(whole),
       buttons: [toggle, ...pulses],
-      make: () => import('./camp-relay.js?v=20261230-5').then(module => module.clearing),
+      make: () => import('./camp-relay.js?v=20261230-6').then(module => module.clearing),
       fit: (view, w, h) => {
         measure();
         view.resize(w / h, header.offsetHeight / h, parseFloat(getComputedStyle(frame).minHeight) / h || 1);
