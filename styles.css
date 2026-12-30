@@ -417,18 +417,17 @@ main {
 }
 .chapter {
   width: 600px;
-  margin: 72vh auto 0 var(--side);
-  margin-top: 72svh;
+  margin: 36vh auto 0 var(--side);
+  margin-top: 36svh;
 }
-/* The gaps decide how far the woods have turned when a chapter lands. In windows of any height that is
-   80 degrees for Hi there (the Stalker over the hiker), 155 for Work (the beam), 243 for Worlds (both). */
+/* Tight gaps keep every scroll swipe moving straight into the next chapter while spinning the clearing. */
 #intro {
-  margin-top: 80vh;
-  margin-top: min(105svh, 720px);
+  margin-top: 24vh;
+  margin-top: min(24svh, 190px);
 }
 [data-last] {
-  margin-top: 106vh;
-  margin-top: clamp(60svh, 217svh - 1019px, 130svh);
+  margin-top: 40vh;
+  margin-top: 40svh;
 }
 #work,
 [data-last],
@@ -1364,12 +1363,12 @@ input:focus-visible {
   }
   #intro,
   [data-last] {
-    margin-top: 80vh;
-    margin-top: 80svh;
+    margin-top: 24vh;
+    margin-top: 24svh;
   }
   footer {
-    margin-bottom: 54vh; /* nothing stands beside it, so the page ends on the woods it began with */
-    margin-bottom: 54svh;
+    margin-bottom: 28vh;
+    margin-bottom: 28svh;
   }
   .feature [data-pulse] { /* the card covers the woods here */
     display: none;

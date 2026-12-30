@@ -4,7 +4,7 @@
 
   const TURN = Math.PI * 2;
   const SCROLL = TURN; // the whole page is one turn around the hiker
-  const DRIFT = 0.02; // radians a second while nobody touches the page: five minutes a turn
+  const DRIFT = 0.085; // radians a second while idle: slow, visible 3D orbit (~74s per full turn)
   const FOLLOW = 7; // how closely the woods follow the scroll, 1/s
   const FASTEST = 3; // radians a second, however far a link jumps
 
@@ -20,7 +20,7 @@
   function engine() {
     return dependency ??= new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'radio/engine.min.js';
+      script.src = 'radio/engine.min.js?v=20261230-4';
       script.onload = () => resolve(window.RadioEngine);
       script.onerror = reject;
       document.head.append(script);
@@ -70,13 +70,13 @@
 
   // One 3D view over its still. It loads when it is nearly needed, draws only while it can be seen,
   // and without WebGL it leaves the still where it is.
-  function stage(frame, { make, alpha, after, buttons, bind, fit, step, pose }) {
+  function stage(frame, { make, alpha, after, eager = false, buttons, bind, fit, step, pose }) {
     let canvas = frame.querySelector('canvas');
     const still = frame.querySelector('picture') ?? frame.querySelector('img');
     const events = new AbortController();
     const on = (node, name, fn) => node?.addEventListener(name, fn, { signal: events.signal });
     let intervals = [], spent = 0, calm = 0, slow, raised = false, tuned = false;
-    let active = false, disposed = false, ready = false, warming = false, drawn = 0;
+    let active = eager, disposed = false, ready = false, warming = false, drawn = 0;
     let scene, renderer, buffer, view, request, previous, busy = 0;
     let width, height, density, sharpest = 2;
     let settle;
@@ -222,8 +222,10 @@
         view = await build(T, scene, renderer, { breathe, smooth: !plain });
         if (disposed) return release();
         warming = true;
-        // Where the browser compiles shaders off the main thread, let it finish behind the still.
-        if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, view.camera);
+        // Where the browser compiles shaders off the main thread, let it finish behind the still (bounded so no driver stalls).
+        if (renderer.extensions.has('KHR_parallel_shader_compile')) {
+          await Promise.race([renderer.compileAsync(scene, view.camera), new Promise(resolve => setTimeout(resolve, 3000))]);
+        }
         // Then the scene goes to the graphics card piece by piece.
         scene.traverse(part => part.geometry && parts.push([part, part.visible]));
         for (const [part] of parts) part.visible = false;
@@ -263,7 +265,8 @@
       mount();
     }, { rootMargin: '150% 0px' });
     observer.observe(frame);
-    near.observe(frame);
+    if (eager) mount();
+    else near.observe(frame);
     on(document, 'visibilitychange', update);
     on(window, 'resize', resize);
     on(window, 'pagehide', e => e.persisted ? stop() : fallback());
@@ -337,7 +340,7 @@
     let playing = !reduced, time = 0, age = 10, hover = 0, target = 0;
     let flow = 0, rush = 0, reach = 1; // how far down the page the woods have turned, how fast, and where the page ends
     let roam = 0, pitch = 0, homing = false; // turned by hand and by the slow drift
-    let rest = 2.5, cruise = 0; // the first view holds for a moment
+    let rest = 0.25, cruise = 0; // start the slow orbit almost right away
     let grip, wide = 1, high = 1, boxes = [], columns = [], covered = 0, spot;
 
     const tilt = (delta) => pitch = clamp(pitch + delta, -0.13, 0.16);
@@ -399,8 +402,9 @@
 
     return stage(frame, {
       alpha: false,
+      eager: true,
       buttons: [toggle, ...pulses],
-      make: () => import('./camp-relay.js').then(module => module.clearing),
+      make: () => import('./camp-relay.js?v=20261230-4').then(module => module.clearing),
       fit: (view, w, h) => {
         measure();
         view.resize(w / h, header.offsetHeight / h, parseFloat(getComputedStyle(frame).minHeight) / h || 1);
@@ -411,7 +415,7 @@
           turn: delta => roam += delta,
           tilt,
           held() {
-            rest = 3;
+            rest = 2;
             homing = false;
           },
         });
@@ -439,7 +443,7 @@
         });
         on(window, 'scroll', () => {
           look();
-          rest = Math.max(rest, 1);
+          rest = Math.max(rest, 0.45);
           schedule();
         });
         on(window, 'pointermove', e => {
@@ -490,7 +494,7 @@
             rush = 0;
           }
         }
-        const awake = playing && covered < 0.86;
+        const awake = playing && covered < 0.94;
         if (!grip.holding) {
           if (homing) {
             const left = calm ? 0 : Math.exp(-5 * dt);
@@ -507,7 +511,7 @@
           }
           if (awake) {
             rest = Math.max(0, rest - dt);
-            cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-1.2 * dt)); // ease in and out of the drift
+            cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-2.4 * dt)); // ease in and out of the drift
             roam += DRIFT * cruise * dt;
             if (!homing) pitch *= Math.exp(-0.3 * cruise * dt);
           }
