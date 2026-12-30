@@ -37,7 +37,7 @@
     scene.add(light, new HemisphereLight(0xfff8ed, 0xe1c5ad, 0.6));
     const studio = new RoomEnvironment();
     const pmrem = new PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(studio, 0.045).texture;
+    scene.environment = pmrem.fromScene(studio, 0.039).texture;
     scene.environmentIntensity = 0.62;
     studio.dispose();
     pmrem.dispose();

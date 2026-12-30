@@ -390,15 +390,153 @@ article {
   position: relative;
   isolation: isolate;
 }
-.print {
-  display: block;
-  overflow: hidden;
-  border-radius: 7px;
+.orbit {
+  min-width: 0;
 }
-.print img {
+.woods {
+  border-radius: 8px;
+  background: #19191c;
+  color: #fff7ea;
+  --accent: #ff995f;
+}
+.viewport {
+  position: relative;
+}
+.woods .viewport {
+  aspect-ratio: 2062 / 763;
+  background: #231717;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+}
+.viewport img,
+.viewport canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: cover;
+}
+.viewport canvas {
+  cursor: grab;
+  touch-action: pinch-zoom;
+}
+.viewport canvas:active {
+  cursor: grabbing;
+}
+.viewport canvas:focus-visible {
+  outline-offset: -4px;
+}
+.orbit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 540;
+}
+.woods .orbit-bar {
+  padding: 10px 12px;
+}
+.orbit-bar button,
+.play-game {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  gap: 8px;
+  padding: 0 14px;
+  background: #303034;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.orbit-bar svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+[data-spin]::before {
+  content: '';
+  width: 5px;
+  height: 11px;
+  border-inline: 3px solid;
+}
+[data-spin].stopped::before {
+  width: 0;
+  height: 0;
+  border: 6px solid transparent;
+  border-left: 10px solid currentColor;
+  border-right: 0;
+}
+.orbit-hint {
+  margin-inline-start: 8px;
+  color: #bebdc2;
+  font: 12px Mono, monospace;
+}
+.play-game {
+  margin-left: auto;
+  color: #20130d;
+  background: #ff834e;
+}
+#worlds .play-game:hover {
+  color: #20130d;
+  background: #ffab79;
+}
+.receiver .viewport {
+  aspect-ratio: 1240 / 1176;
+  filter: drop-shadow(0 14px 10px #38280427);
+}
+.receiver .orbit-bar {
+  justify-content: center;
+  padding-top: 10px;
+}
+.receiver .orbit-hint {
+  color: #655342;
+}
+.receiver button {
+  background: #e8dfca;
+}
+@media (max-width: 640px) {
+  .woods .viewport {
+    aspect-ratio: 1.28;
+  }
+  .woods .viewport img {
+    object-position: 79% center;
+  }
+  .woods .orbit-hint {
+    display: none;
+  }
+  .orbit-bar {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .woods .orbit-bar {
+    padding: 7px;
+  }
+  .orbit-bar button,
+  .play-game {
+    padding: 0 10px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 430px) {
+  [data-pulse] span {
+    display: none;
+  }
+  .orbit-bar [data-pulse] {
+    min-width: 42px;
+  }
+}
+@media (max-width: 365px) {
+  .woods .orbit-bar {
+    font-size: 12px;
+  }
+  .woods button,
+  .play-game {
+    padding-inline: 8px;
+    gap: 5px;
+  }
 }
 .caption-row {
   display: grid;
@@ -448,13 +586,6 @@ article .meta {
   --accent: #a22a0a;
   --text: #494137;
   --muted: #802709;
-}
-.radio-feature img {
-  width: 90%;
-  height: auto;
-  display: block;
-  margin: auto;
-  filter: drop-shadow(0 14px 10px #38280427);
 }
 .radio-feature p:not(.meta) {
   margin: 1em 0;
@@ -858,8 +989,9 @@ input:focus-visible {
     padding: 28px 7%;
     margin: 18px 0 54px;
   }
-  .radio-feature img {
-    width: 75%;
+  .receiver {
+    width: min(100%, 300px);
+    margin: auto;
   }
   .radio-feature .text-link {
     margin: 0 12px 0 0;

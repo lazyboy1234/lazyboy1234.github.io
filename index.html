@@ -15,6 +15,7 @@
   <script src="bench.js" defer></script>
   <script src="app.js" defer></script>
   <script src="wrapped.js" defer></script>
+  <script src="world-stage.js" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
@@ -164,9 +165,20 @@
     <section id="worlds" aria-labelledby="world-title">
       <div class="section-head"><h2 id="world-title">Interactive Worlds &amp; 3D Lab</h2><div class="line"></div></div>
       <article class="feature">
-        <a class="print" aria-label="Play Don’t Scream in your browser" href="https://lazyboy1234.github.io/dont-scream-horror/">
-          <img src="assets/forest.svg" alt="Play Don’t Scream. A camper looks for the tower in the woods as a creature watches." width="2062" height="763">
-        </a>
+        <div class="orbit woods" data-orbit="woods">
+          <div class="viewport">
+            <img loading="lazy" src="assets/forest-3d-poster.webp" alt="A hooded hiker shines a flashlight toward Camp Relay. Something tall and black grips the pine behind them." width="2240" height="829">
+            <canvas hidden tabindex="0" role="img" aria-label="Camp Relay at night. Drag or use arrow keys to orbit. Home resets the view."></canvas>
+          </div>
+          <div class="orbit-bar">
+            <button hidden type="button" data-spin>Pause</button>
+            <button hidden type="button" data-pulse title="Send a pulse through the woods" aria-label="Send a pulse through the woods">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 9v2m4-6v10m4-13v16m4-13v10m4-6v2"/></svg><span>Pulse</span>
+            </button>
+            <span hidden class="orbit-hint">Drag to orbit</span>
+            <a class="play-game" href="https://lazyboy1234.github.io/dont-scream-horror/">Play Don’t Scream ↗</a>
+          </div>
+        </div>
         <div class="caption-row">
           <div>
             <p class="meta">Camp Relay / Browser game</p>
@@ -178,9 +190,16 @@
       </article>
 
       <article class="radio-feature">
-        <a href="radio/" aria-label="Rotate the Camp Relay radio in 3D">
-          <img src="radio/still.webp" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
-        </a>
+        <div class="orbit receiver" data-orbit="radio">
+          <div class="viewport">
+            <img loading="lazy" src="radio/still.webp" width="1240" height="1176" alt="Red enamel field radio with a bent antenna.">
+            <canvas hidden tabindex="0" role="img" aria-label="Camp Relay field radio. Drag or use arrow keys to rotate. Home resets the view."></canvas>
+          </div>
+          <div class="orbit-bar">
+            <button hidden type="button" data-spin>Pause</button>
+            <span hidden class="orbit-hint">Drag to rotate</span>
+          </div>
+        </div>
         <div>
           <p class="meta">Prop study</p>
           <h3><a href="radio/">Camp Relay R-03 ↗</a></h3>

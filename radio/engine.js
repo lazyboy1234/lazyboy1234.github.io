@@ -1,5 +1,13 @@
-// Dependency bundle: three@0.180.0 + esbuild@0.25.10. Run in this directory:
-// esbuild engine.js --bundle --supported:template-literal=false --minify --format=iife --global-name=RadioEngine --legal-comments=inline --outfile=engine.min.js
-export { Scene, HemisphereLight, DirectionalLight, OrthographicCamera, WebGLRenderer, PMREMGenerator } from 'three';
+// Shared by the inline previews and radio/. Rebuild with node build-engine.cjs.
+export {
+  Scene, Group, Mesh, Vector3, Color, SphereGeometry, BoxGeometry, CylinderGeometry,
+  BufferGeometry, Float32BufferAttribute, MeshStandardMaterial, MeshBasicMaterial,
+  PerspectiveCamera, OrthographicCamera, DirectionalLight, HemisphereLight, PointLight,
+  SpotLight, WebGLRenderer, CanvasTexture, SRGBColorSpace, RepeatWrapping, DoubleSide,
+  BackSide, FogExp2, AdditiveBlending, Sprite, SpriteMaterial, Points, PointsMaterial,
+  PMREMGenerator, ACESFilmicToneMapping, PCFSoftShadowMap, LatheGeometry, Vector2,
+  CatmullRomCurve3, ShaderMaterial, InstancedMesh, InstancedBufferAttribute, Matrix4,
+} from 'three';
+export { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
