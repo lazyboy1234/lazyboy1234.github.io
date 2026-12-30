@@ -15,26 +15,56 @@
   };
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  // Both views share a single lazy copy of the standalone viewer's engine.
-  let dependency;
-  function engine() {
-    return dependency ??= new Promise((resolve, reject) => {
+  // The woods bring a small engine of their own. The whole one is for the radio, and for the woods when theirs is missing.
+  const engines = {};
+  function engine(file, name) {
+    return engines[file] ??= new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'radio/engine.min.js?v=20261230-4';
-      script.onload = () => resolve(window.RadioEngine);
-      script.onerror = reject;
+      script.src = `radio/${file}.min.js?v=20261230-5`;
+      script.onload = () => window[name] ? resolve(window[name]) : reject(new Error(`${file} did not start`));
+      script.onerror = () => reject(new Error(`${file} did not load`));
       document.head.append(script);
     });
   }
+  const whole = () => engine('engine', 'RadioEngine');
 
   // Long work is done in short stretches, so that the page can scroll and answer in between.
   function stretches(most = 8) {
-    let since = performance.now();
+    let since = performance.now(), go;
+    const bell = new MessageChannel(); // unlike a timeout it is never held back
+    bell.port1.onmessage = () => go();
     return async () => {
       if (performance.now() - since < most) return;
-      await (window.scheduler?.yield ? window.scheduler.yield() : new Promise(go => setTimeout(go)));
+      await (window.scheduler?.yield ? window.scheduler.yield() : new Promise(next => {
+        go = next;
+        bell.port2.postMessage(0);
+      }));
       since = performance.now();
     };
+  }
+
+  // The graphics card behind a canvas. Asking for one is slow, so the first question is the one that mostly fits.
+  function open(canvas, alpha) {
+    const ask = (antialias, rest) => canvas.getContext('webgl2', { alpha, antialias, ...rest });
+    const linux = /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
+    let smooth = !linux, gl = smooth && ask(true, { failIfMajorPerformanceCaveat: true });
+    if (!gl) {
+      smooth = false;
+      gl = ask(false);
+    }
+    if (!gl) return {};
+    const info = gl.getExtension('WEBGL_debug_renderer_info'), card = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+    // Without a graphics card smooth edges take more than half the time, so there they stay plain.
+    const plain = /swiftshader|llvmpipe|basic render/i.test(card), lossy = /nvidia.*opengl/i.test(card);
+    if (smooth === (plain || lossy)) {
+      // A canvas keeps the context it was given first, so a copy takes its place.
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      const copy = canvas.cloneNode();
+      canvas.replaceWith(copy);
+      canvas = copy;
+      gl = ask(!smooth);
+    }
+    return { canvas, gl, plain, lossy };
   }
 
   // NVIDIA's OpenGL driver now and then leaves out a whole shape while it smooths the edges of a canvas,
@@ -70,13 +100,13 @@
 
   // One 3D view over its still. It loads when it is nearly needed, draws only while it can be seen,
   // and without WebGL it leaves the still where it is.
-  function stage(frame, { make, alpha, after, eager = false, buttons, bind, fit, step, pose }) {
+  function stage(frame, { engine, make, alpha, after, eager = false, buttons, bind, fit, step, pose }) {
     let canvas = frame.querySelector('canvas');
     const still = frame.querySelector('picture') ?? frame.querySelector('img');
     const events = new AbortController();
     const on = (node, name, fn) => node?.addEventListener(name, fn, { signal: events.signal });
-    let intervals = [], spent = 0, calm = 0, slow, raised = false, tuned = false;
-    let active = eager, disposed = false, ready = false, warming = false, drawn = 0;
+    let intervals = [], spent = 0, calm = 0, slow, raised = false, tuned = false, paced = false;
+    let active = eager, disposed = false, ready = false, warming = false, bound = false; // bound: nothing is drawn before the controls are in place
     let scene, renderer, buffer, view, request, previous, busy = 0;
     let width, height, density, sharpest = 2;
     let settle;
@@ -118,7 +148,7 @@
     }
 
     function schedule() {
-      if (view && active && !document.hidden && !disposed && !request) request = requestAnimationFrame(draw);
+      if (bound && active && !document.hidden && !disposed && !request) request = requestAnimationFrame(draw);
     }
     function render() {
       buffer?.fit();
@@ -129,6 +159,14 @@
       pose(view);
       render();
     }
+    function reveal() {
+      if (ready || !density) return;
+      ready = true;
+      canvas.hidden = false;
+      still.hidden = true;
+      buttons.forEach(button => button.hidden = false);
+      settle();
+    }
     function draw(now) {
       request = undefined;
       if (disposed || !active || document.hidden) return;
@@ -138,14 +176,7 @@
       if (ready && passed) pace(passed);
       busy = step(Math.min(passed / 1000, 0.2));
       paint();
-      if (!ready && ++drawn > 2) {
-        ready = true;
-        canvas.hidden = false;
-        still.hidden = true;
-        buttons.forEach(button => button.hidden = false);
-        settle();
-      }
-      if (busy || !ready) schedule();
+      if (busy) schedule();
       else previous = undefined;
     }
     // A graphics card that cannot keep up gets fewer pixels instead of fewer frames. They come back when it was only busy
@@ -158,11 +189,14 @@
       const middle = intervals.sort((a, b) => a - b)[intervals.length >> 1];
       intervals = [];
       spent = 0;
+      const settling = !paced && middle < 120; // the page itself is still busy with its start
+      paced = true;
+      if (settling) return;
       if (middle > 25) {
         slow ??= middle;
         if (density > 0.7) {
           tuned = raised && calm < 4; // slow again right after more pixels: that many are too many
-          sharpest = Math.max(0.7, density * 0.78);
+          sharpest = Math.max(0.7, Math.min(density * 0.78, Math.max(1, density * Math.sqrt(20 / middle)))); // far too slow: a longer step, but not past one pixel each
         } else if (middle > slow * 0.85) {
           tuned = true;
           sharpest = 2;
@@ -180,10 +214,11 @@
       resize();
     }
     function resize() {
-      if (!view || disposed) return;
+      if (!bound || disposed) return;
       const { clientWidth: w, clientHeight: h } = frame;
       if (!w || !h) return;
-      const ratio = Math.min(sharpest, window.devicePixelRatio || 1, Math.sqrt(5.4e6 / (w * h)));
+      // Edges are smoothed four times over as it is: past 3.7 million pixels a fine screen shows no more, and only the card gets warm.
+      const area = w * h, ratio = Math.min(sharpest, window.devicePixelRatio || 1, Math.max(Math.sqrt(3.7e6 / area), Math.min(1, Math.sqrt(5.4e6 / area))));
       if (w === width && h === height && ratio === density) return;
       width = w;
       height = h;
@@ -192,55 +227,43 @@
       renderer.setSize(w, h, false);
       fit(view, w, h);
       paint(); // a resized canvas starts out empty
+      reveal();
       schedule();
     }
     async function mount() {
       try {
         await after;
-        let gl = canvas.getContext('webgl2', { alpha, antialias: true });
-        const info = gl?.getExtension('WEBGL_debug_renderer_info'), card = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
-        // Without a graphics card smooth edges take more than half the time, so there they stay plain.
-        const plain = /swiftshader|llvmpipe|basic render/i.test(card), lossy = /nvidia.*opengl/i.test(card);
-        if (plain || lossy) {
-          // A canvas keeps the context it was given first, so a copy takes its place.
-          gl.getExtension('WEBGL_lose_context')?.loseContext();
-          canvas.replaceWith(canvas = canvas.cloneNode());
-          gl = canvas.getContext('webgl2', { alpha, antialias: false });
-        }
+        const making = make(), parts = Promise.all([engine(), making]);
+        parts.catch(() => {}); // heard of below
+        // Asking for the card holds the page, so whatever can work beside it starts first, unless it is still on its way.
+        await Promise.race([making.then(build => build.begun, () => {}), new Promise(resolve => setTimeout(resolve, 200))]);
+        if (disposed) return;
+        const found = open(canvas, alpha), { gl, plain } = found;
         if (!gl) return fallback();
-        if (lossy) buffer = buffered(gl);
+        canvas = found.canvas;
+        if (found.lossy) buffer = buffered(gl);
         if (plain) {
           sharpest = 0.7;
           tuned = true;
         }
         on(canvas, 'webglcontextlost', () => fallback());
-        const [T, build] = await Promise.all([engine(), make()]);
+        const [T, build] = await parts;
         if (disposed) return;
         renderer = new T.WebGLRenderer({ canvas, context: gl, alpha });
+        renderer.debug.checkShaderErrors = false; // every question about a shader holds the page until the card has answered
         scene = new T.Scene();
-        const breathe = stretches(), parts = [];
-        view = await build(T, scene, renderer, { breathe, smooth: !plain });
+        view = await build(T, scene, renderer, { breathe: stretches(), smooth: !plain });
         if (disposed) return release();
         warming = true;
         // Where the browser compiles shaders off the main thread, let it finish behind the still (bounded so no driver stalls).
         if (renderer.extensions.has('KHR_parallel_shader_compile')) {
           await Promise.race([renderer.compileAsync(scene, view.camera), new Promise(resolve => setTimeout(resolve, 3000))]);
         }
-        // Then the scene goes to the graphics card piece by piece.
-        scene.traverse(part => part.geometry && parts.push([part, part.visible]));
-        for (const [part] of parts) part.visible = false;
-        for (const [part] of parts) {
-          if (disposed) break;
-          part.visible = true;
-          render();
-          part.visible = false;
-          await breathe();
-        }
-        for (const [part, shown] of parts) part.visible = shown;
         warming = false;
         if (disposed) return release();
         if (gl.isContextLost()) return fallback();
         bind({ canvas, on, schedule });
+        bound = true;
         resize();
         sizes.observe(frame);
       } catch (error) {
@@ -403,8 +426,9 @@
     return stage(frame, {
       alpha: false,
       eager: true,
+      engine: () => engine('engine-woods', 'WoodsEngine').catch(whole),
       buttons: [toggle, ...pulses],
-      make: () => import('./camp-relay.js?v=20261230-4').then(module => module.clearing),
+      make: () => import('./camp-relay.js?v=20261230-5').then(module => module.clearing),
       fit: (view, w, h) => {
         measure();
         view.resize(w / h, header.offsetHeight / h, parseFloat(getComputedStyle(frame).minHeight) / h || 1);
@@ -585,6 +609,7 @@
     return stage(root.querySelector('.viewport'), {
       alpha: true,
       after,
+      engine: whole,
       buttons: root.querySelectorAll('button, .orbit-hint'),
       make: async () => receiver,
       fit: (view, w, h) => view.resize(w / h),

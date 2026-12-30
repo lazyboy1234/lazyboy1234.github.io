@@ -232,14 +232,10 @@ class Carving {
     return this;
   }
 
-  geometry(T) {
-    const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.position, 3));
-    g.setAttribute('normal', new T.Float32BufferAttribute(this.normal, 3));
-    g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('tone', new T.Float32BufferAttribute(this.tone, 1));
-    g.setIndex(this.index);
-    return g;
+  // As the graphics card takes it. plain: for one flat ink, which asks for nothing but the place.
+  data(plain = false) {
+    const index = new (this.tone.length > 65534 ? Uint32Array : Uint16Array)(this.index), position = new Float32Array(this.position);
+    return plain ? { index, position } : { index, position, normal: new Float32Array(this.normal), uv: new Float32Array(this.uv), tone: new Float32Array(this.tone) };
   }
 }
 
@@ -367,6 +363,9 @@ vec3 beyond(vec3 d) { // the open sky there: mist, or the moon as far down as th
   return mix(paper(bearing(d)), vec3(.945, .725, .49), step(length(m), 156.) * step(231. - m.y, brow));
 }
 `;
+// A surface takes along only the parts of the press it asks for: what is not there need not be compiled.
+const TOOLS = PRESS.trim().split(/\n(?=[a-z])/).map(text => [new RegExp(`\\b${text.match(/^(?:const |uniform )?\w+ (\w+)/)[1]}\\b`), text]).reverse();
+const pressed = fragment => TOOLS.reduce((text, [name, tool]) => name.test(text) ? `${tool}\n${text}` : text, fragment);
 
 const VERTEX = /* glsl */`
 attribute float tone;
@@ -410,6 +409,19 @@ const T2 = [
 const DEPTH = { T0: 11, T1: 13, T2: 18.5, T3: 11.5, T4: 11.6 };
 const foot = (rows, depth) => { const [l, r] = curve(rows)(650); return at((l + r) / 2, 650, depth); };
 
+/* ---------- what the carving and the inks both have to know ---------- */
+
+const px = depth => depth / PRINT.focal, M = px(EYE.z);
+// The radio tower and its hill.
+const hilltop = at(269, 370, 90), step = px(90), away = unit([hilltop[0], 0, hilltop[2] - EYE.z]), across = [-away[2], 0, away[0]];
+const mast = (u, y, w = 0) => add(at(269 + u, y, 90), away, w * step);
+// The flashlight: a flat wedge on the print, a cone in the round, cut off by the trunk it lands on.
+const lens = upright(1057.5, 480, -0.13), shine = unit(sub(at(566, 474, 13.06), lens)), level = unit(cross(shine, [0, 1, 0])), lofty = cross(level, shine);
+const girth4 = [0.118, 0.164], source = add(lens, shine, -0.15), throwing = hypot(...sub(at(566, 474, 13.06), source)); // half width and half height for every metre it travels
+const SKIN = 1.24; // the cone is this much wider than the light, to leave room for the hairlines
+// The dish of the listener, and where its neck holds it.
+const hub = upright(1434, 232, 1.25), look = unit([-0.62, -0.1, 0.78]), socket = add(hub, look, -0.17);
+
 function clearingHeight() {
   const wave = lattice(5), trunks = [foot(T1, DEPTH.T1), foot(T3, DEPTH.T3), foot(T0, DEPTH.T0), foot(T4, DEPTH.T4)];
   const banks = [[5.7, 0.5, 0.72, 4.6], [-2.2, -1.1, 0.2, 1.1], [3.4, -0.9, 0.03, 1.4], [-6.95, -1.8, 0.28, 0.13]]; // x, z, height, spread
@@ -433,101 +445,30 @@ function clearingHeight() {
   return Object.assign(height, { edge });
 }
 
-// breathe: awaited between the steps of the build, for a page that wants to scroll and answer in the meantime.
-// smooth: whether edges are smoothed, by the canvas unless the page says otherwise.
-export async function clearing(T, scene, renderer, { eyes = false, breathe = () => {}, smooth = renderer?.getContext().getContextAttributes().antialias !== false } = {}) {
-  const px = depth => depth / PRINT.focal;
-  const ground = clearingHeight();
-  // first: 1 while the camera stands where the print was drawn, front: the same but gone within a few degrees; grid: pixels of the print under one pixel of the screen
-  const dotted = smooth ? '.02' : '.5'; // the least cover that is printed: with plain edges a pixel is inked or it is not
-  const shared = { time: { value: 0 }, first: { value: 1 }, front: { value: 1 }, grid: { value: 1 }, teeth: { value: null } };
-  const ink = (fragment, options = {}) => {
-    const { uniforms = {}, vertex = VERTEX, ...rest } = options;
-    return new T.ShaderMaterial({
-      uniforms: { ...shared, ...uniforms },
-      vertexShader: vertex,
-      fragmentShader: PRESS + INPUTS + fragment,
-      ...rest,
-    });
-  };
-  const place = (name, carving, material) => {
-    const mesh = new T.Mesh(carving.isBufferGeometry ? carving : carving.geometry(T), material);
-    mesh.name = name;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    return mesh;
-  };
+/* ---------- the carving ---------- */
 
-  // Sheets lifted from the print: the hiker, the cuts of the five trunks unrolled side by side, what stands in the mist, the face of the moon, the listener and the tooth of the inks.
-  const sheet = async (name, woven = false) => {
-    const image = new Image();
-    image.src = new URL(`assets/${name}`, import.meta.url).href;
-    await image.decode();
-    const width = woven ? image.width / 3 : image.width, height = image.height;
-    const page = () => Object.assign(document.createElement('canvas'), { width, height }).getContext('2d');
-    const pen = page();
-    if (!woven) pen.drawImage(image, 0, 0);
-    else ['#f00', '#0f0', '#00f'].forEach((tint, i) => { // three grey tiles become the three colours of one that repeats
-      const layer = page();
-      layer.drawImage(image, -i * width, 0);
-      layer.globalCompositeOperation = 'multiply';
-      layer.fillStyle = tint;
-      layer.fillRect(0, 0, width, height);
-      pen.globalCompositeOperation = 'lighter';
-      pen.drawImage(layer.canvas, 0, 0);
-    });
-    const texture = new T.CanvasTexture(pen.canvas);
-    if (woven) texture.wrapS = texture.wrapT = T.RepeatWrapping;
-    texture.flipY = false;
-    texture.anisotropy = 4;
-    return texture;
-  };
-  const [lines, stamp, cuts, stood, moonlit, coat4, teeth] = await Promise.all([strokes(), ...['camper', 'bark', 'spruce', 'moon', 'listener', 'grain'].map(name => renderer && sheet(`${name}-print.webp`, name === 'grain'))]);
-  shared.teeth.value = teeth;
+// Every number of the scene, by the name of its mesh. It needs no page, so a worker does it while the shaders compile.
+// breathe: awaited between the steps, for a page that has to do this itself and wants to scroll and answer in the meantime.
+// Stands in for a piece that another worker carves.
+class Uncarved extends Carving {
+  vertex() { return 0; }
+}
+for (const way of ['tube', 'limb', 'orb', 'disc', 'needle', 'rod', 'stroke', 'leaf']) Uncarved.prototype[way] = function() { return this; };
 
-  /* sky: flat red over a low band of mist, with the moon printed on it */
-  const sky = place('sky', new T.SphereGeometry(400, 48, 24), new T.ShaderMaterial({
-    side: T.BackSide,
-    depthWrite: false,
-    depthTest: false,
-    uniforms: { ...shared, face: { value: moonlit }, brim: { value: PRINT.height } }, // brim: rows of the print between the bottom of the frame and the edge its sky wears along
-    vertexShader: /* glsl */`
-      varying vec3 vRay;
-      void main() {
-        vRay = position;
-        gl_Position = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.);
-      }`,
-    fragmentShader: PRESS + /* glsl */`
-      varying vec3 vRay;
-      uniform sampler2D face;
-      uniform float brim, grid;
-      void main() {
-        vec3 d = normalize(vRay);
-        vec2 p = bearing(d);
-        vec3 c = paper(p);
-        // Black wear along the top edge of the sheet.
-        float size = coarse(p), worn = grain(mat2(.8, .6, -.6, .8) * p * vec2(.62, .9) + 220.), below = brim - gl_FragCoord.y * grid;
-        float limit = mix(.95, 2.7, smoothstep(-4., 70., below)) + .7 * (noise(p * vec2(.021, .04) + 260.) - .5) + 4. * smoothstep(48., 96., below);
-        c = mix(c, mix(INK, vec3(.55, .10, .04), smoothstep(8., 60., below)), .92 * smoothstep(-.25, .25, worn - limit));
-
-        vec2 m = moon(d);
-        float rim = 156. + (noise(m * .04) - .5) * 1.2 - length(m);
-        if (rim > -3.) {
-          vec2 spot = vec2(160. + m.x, 160. - m.y);
-          c = mix(c, textureLod(face, mix(snap(spot), spot, smoothstep(1., 1.6, size)) / 320., log2(size) - .5 * smoothstep(1.9, 1., size)).rgb, cut(rim));
-        }
-        gl_FragColor = vec4(c, 1.);
-      }`,
-  }));
-  sky.renderOrder = -10;
+// share: 0 carves the woods, 1 what grows in them, 2 who stands in them, none carves it all.
+const FIGURES = /^(beast|claws|dish|hiker|beam|motes)$/, GROWTH = /^(ferns|grass|grit|wood|boughs|limb|thicket)/;
+async function carve(breathe = () => {}, share) {
+  const mine = name => share === undefined || share === (FIGURES.test(name) ? 2 : GROWTH.test(name) ? 1 : 0), start = name => mine(name) ? new Carving() : new Uncarved();
+  const ground = clearingHeight(), lines = await strokes(), carved = {};
+  const place = (name, carving, more) => { if (mine(name)) carved[name] = { ...carving.data(), ...more }; };
 
   /* far hills: curtains of dots that thin out into the mist */
   const rise = (y, reach) => { // height above the first eye of print row y, `reach` metres ahead of it
     const t = (PRINT.height / 2 - y) / PRINT.focal;
     return reach * (t * cos(SLOPE) + sin(SLOPE)) / (cos(SLOPE) - t * sin(SLOPE));
   };
-  const curtain = (name, radius, rows, other, material, lead = 0, base = 575) => {
-    const c = new Carving(), n = 900, print = rows && curve(rows);
+  const curtain = (name, radius, rows, other, lead = 0, base = 575) => {
+    const c = start(name), n = 900, print = rows && curve(rows);
     let last;
     for (let i = 0; i <= n; i++) {
       const a = i / n * TAU - PI, dir = [sin(a), 0, -cos(a)], p = scale(dir, radius);
@@ -539,39 +480,8 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       if (i) c.index.push(last, low, top, last, last + 1, low);
       last = top;
     }
-    return place(name, c, material);
+    place(name, c);
   };
-  const slopes = (tint, density, fringe = 0, lie = 'p') => ink(/* glsl */`
-    uniform vec3 tint;
-    uniform float front;
-    float tops(float x) {
-      float best = 0.;
-      for (int k = -1; k < 2; k++) {
-        float i = floor(x / 10.) + float(k), h = mix(4., 24., hash(vec2(i, 5.)) * hash(vec2(i, 9.)));
-        float t = 1. - abs(x - (i + .2 + .6 * hash(vec2(i, 2.))) * 10.) / (h * .36);
-        best = max(best, h * (t - .2 * fract(t * 3.6)));
-      }
-      return best;
-    }
-    void main() {
-      vec2 p = vec2(vPrint.x, vTone);
-      float d = vPrint.y, thick = (${density}) * (1. + .2 * (noise(p * .05) - .5)), size = coarse(p), held = smoothstep(0., .25, thick);
-      vec2 q = ${lie};
-      float edge = cut(d ${fringe ? '+ tops(p.x)' : '- noise(vec2(p.x * .3, 3.)) * 2.2'});
-      if (edge < ${dotted} || thick < .01) discard;
-      float n = tooth(q, coarse(q)).y, pale = .2 * smoothstep(.5, .9, thick); // in the dark of a hill the light dots stand out
-      vec3 c = mix(paper(bearing(vWorld - cameraPosition)), tint, thick);
-      c += (n + pale * (n * n - 1.)) * held * calm(size, .55) * vec3(.083, .062, .061);
-      c += drift(q) * .8 * held + vec3(0., .028, .025) * smoothstep(0., .2, thick) * smoothstep(.46, .32, thick) - vec3(0., .026, .04) * smoothstep(5., 0., d) * held;
-      gl_FragColor = vec4(c, edge);
-    }`, { uniforms: { tint: { value: new T.Vector3(...tint) } }, alphaToCoverage: true, side: T.DoubleSide });
-
-  const solid = ink(/* glsl */`
-    uniform float grid;
-    void main() {
-      float wear = .5 * fleck(vec2(vWorld.x + vWorld.z, vWorld.y) * 158., 19., 3., grid) * step(distance(cameraPosition, vWorld), 30.);
-      gl_FragColor = vec4(mix(INK, EMBER, wear), 1.);
-    }`, { side: T.DoubleSide });
   const hill = lattice(21), fall = curve([[0, 0], [30, 0], [47, 5], [70, 14], [95, 26], [126, 32], [148, 48], [200, 80], [262, 131]]), brow = r => fall(r)[0];
   const wander = loop(a => 338 - 44 * hill(a * 1.9 + 60) - 24 * hill(a * 4.3 + 20) - 7 * hill(a * 13 + 90) - 2 * hill(a * 41 + 140));
   await breathe();
@@ -580,80 +490,17 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     [326, 350], [358, 337], [389, 332], [421, 318], [450, 312], [520, 306], [620, 292], [700, 276], [735, 281], [759, 288], [797, 279], [916, 271],
     [959, 268], [983, 274], [1011, 288], [1045, 302], [1078, 307], [1109, 305], [1135, 314], [1164, 329], [1192, 339], [1226, 340],
     [1254, 349], [1297, 362], [1340, 371], [1410, 395], [1560, 404], [1720, 380], [1900, 352], [2062, 338], [2260, 330], [2420, 330]],
-  wander, slopes([0.36, 0.183, 0.135], '.64 * clamp(1. - d / 88., 0., 1.) * smoothstep(520., 410., p.y) * max(1. - .3 * smoothstep(-930., -740., p.x) * smoothstep(-205., -330., p.x) - .8 * smoothstep(70., 275., p.x) - .2 * smoothstep(275., 420., p.x), smoothstep(1100., 1600., p.x))'));
+  wander);
   const stand = loop(a => 402 - 22 * hill(a * 2.6 + 30) - 16 * hill(a * 6 + 70) + 60 * ease(0.1, 0.7, hill(a * 1.3 + 11)));
   await breathe();
   curtain('forest', 125, [
     [1060, 560], [1150, 490], [1190, 440], [1240, 426], [1290, 418], [1340, 416], [1400, 422], [1480, 434],
     [1540, 445], [1600, 462], [1700, 470], [1900, 470], [2062, 460], [2200, 430], [2420, 410]],
-  a => abs(a) < 0.5 && a < 0.1 ? 640 : stand(a), slopes([0.3, 0.135, 0.095], '(.16 + .46 * exp(-max(d, 0.) / 34.)) * smoothstep(545., 430., p.y) * max(smoothstep(-1090., -1600., p.x), smoothstep(1000., 1500., p.x))', 1), 28);
+  a => abs(a) < 0.5 && a < 0.1 ? 640 : stand(a), 28);
 
-  /* the flashlight: a flat wedge on the print, a cone in the round, cut off by the trunk it lands on */
-  const lens = upright(1057.5, 480, -0.13), shine = unit(sub(at(566, 474, 13.06), lens)), level = unit(cross(shine, [0, 1, 0])), lofty = cross(level, shine);
-  const girth4 = [0.118, 0.164], source = add(lens, shine, -0.15), throwing = hypot(...sub(at(566, 474, 13.06), source)); // half width and half height for every metre it travels
-  const vector = v => ({ value: new T.Vector3(...v) });
-  const torch = { source: vector(source), shine: vector(shine), level: vector(level), lofty: vector(lofty) };
-  const TORCH = /* glsl */`
-    uniform vec3 source, shine, level, lofty;
-    const vec2 SPREAD = vec2(${girth4});
-    float within(vec3 p) { vec3 r = p - source; return length(vec2(dot(r, level), dot(r, lofty)) / SPREAD) / max(dot(r, shine), 1e-3); }
-  `;
-
-  /* trunks wear the print's own cuts: [middle and half width of a column on the sheet, 1 = mend the place where the hand lies] */
-  const CUTS = { T1: [240, 240, 0], T3: [728, 240, 1], HELD: [728, 240, 0], T0: [1096, 120, 1], T4: [1344, 120, 0], T2: [1532, 60, 0] };
-  const RISING = VERTEX.replace('void main() {', 'attribute float rise;\nvarying float vRise;\nvoid main() {\n  vRise = rise;'); // metres above the soil
-  const bark = (front, back, { fade = false, caught = false } = {}) => {
-    const FRONT = `vec3(${front.map(v => v.toFixed(1))})`, BACK = `vec3(${back.map(v => v.toFixed(1))})`;
-    return ink(/* glsl */`
-      uniform sampler2D cuts;
-      uniform float first, front;
-      ${caught ? TORCH : ''}
-      varying float vRise;
-      vec2 thin(vec2 cut, float k) { // a cut runs out as a finer line, not a paler one
-        float mark = max(cut.x + k - 1., 0.) * (2. - k);
-        return vec2(mark, min(cut.y * k * (2. - k), mark + cut.y * k * k));
-      }
-      // The cuts, sharp and soft: the red of the print is blurrier than its light and dark, so its fine lines are pale with a red fringe.
-      vec2 tap(vec3 spot, float across, float y) {
-        vec2 span = vec2(spot.y * fwidth(across), fwidth(y)); // of one screen pixel on the sheet
-        float size = max(span.x, span.y);
-        y = y < 0. ? 270. - abs(mod(-y, 540.) - 270.) : min(y, 692.); // above the sheet the cuts run down and up again, short of the claws
-        float low = 452. + 125. * noise(vec2(across * 26., 5.));
-        if (spot.z * step(across, .55 + .6 * step(spot.x, 1000.)) > .5 && y > 292. && y < low) y = 584. - y; // T0 keeps its own cuts at the right
-        vec2 place = vec2(spot.x + spot.y * across, y + .5) / vec2(1600., 704.);
-        float mark = texture2D(cuts, place).g;
-        return vec2(mix(smoothstep(.2, .7, mark), mark, smoothstep(.45, 1.1, sqrt(span.x * span.y))), texture2D(cuts, place, min(1.2, .5 * log2(1. + 13. / (size * size)))).g); // a cut seen up close keeps its edge
-      }
-      void main() {
-        vec3 n = normalize(vFacing), v = normalize(cameraPosition - vWorld);
-        float facing = dot(n, v), turn = vTone < -3.14159 ? vTone + 6.28319 : vTone, side = abs(turn), lim = mix(1.08, 1.76, first);
-        float ahead = smoothstep(lim + .05, lim - .13, side), behind = smoothstep(lim - .13, lim + .05, side) * smoothstep(3.1416, 3., side);
-        float pulled = smoothstep(1.35, 2.2, facing / max(cos(side), .02)) * (1. - front * front); // cuts the print shows nearly edge on would smear
-        ahead *= 1. - pulled;
-        behind = max(behind, pulled * smoothstep(3.1416, 3., side));
-        float u = clamp(vPrint.x, -.985, .985), w = (side - 2.0944) * (turn < 0. ? -.87 : .87);
-        float rag = noise(vec2(vTone * 23., vWorld.y * 6.)), shown = mix(smoothstep(.1, .4, facing - .2 * rag), 1., first);
-        float left = shown * smoothstep(692., 676., vPrint.y) * mix(smoothstep(.0, .06, vRise - .05 * rag), 1., first);
-        vec2 near = tap(${FRONT}, u, vPrint.y), far = tap(${BACK}, w, vPrint.y), q = vec2(vTone * 95., vWorld.y * 175.);
-        vec2 mark = max(thin(near, ahead * smoothstep(1.002, mix(.955, .985, first), abs(vPrint.x)) * left), thin(far, behind * left));
-        float line = clamp(1.95 * mark.x - .9 * mark.y, 0., 1.1);
-        vec3 c = mix(INK, inked(q), .5) * (1. - .5 * min(line, 1.)) + line * (vec3(.555, .505, .465) + tooth(q, coarse(q)).y * vec3(.07, .052, .056)) + mark.y * vec3(.275, -.29, -.34);
-        c = max(c, INK * .6);
-        ${caught ? `
-        float pool = cut(1. - within(vWorld)) * smoothstep(-.02, .22, -dot(n, shine));
-        c = mix(c, mix(EMBER * 1.1, CREAM, smoothstep(.1, .6, pool)), smoothstep(.09, .2, max(near.y * ahead, far.y * behind)) * step(.04, pool) * shown);` : ''}
-        ${fade ? `
-        float thick = smoothstep(mix(-2.2, .05, first), mix(-1., 1.5, first), vWorld.y);
-        c = mix(vec3(.38, .08, .03), c, smoothstep(.3, .8, thick));
-        vec2 mist = bearing(vWorld - cameraPosition);
-        c = mix(paper(mist) * mix(vec3(1.), vec3(1.01, .9, .83), smoothstep(.03, .2, thick) * first), c, stipple(mist, thick));
-        if (thick < .03) discard;` : ''}
-        gl_FragColor = vec4(c, 1.);
-      }`, { vertex: RISING, uniforms: { cuts: { value: cuts }, ...(caught ? torch : {}) } });
-  };
-
-  const trunk = (name, rows, depth, material, { sides = 56, top = rows[0][0], bottom = 690, cling = false } = {}) => {
-    const c = new Carving(), row = curve(rows), rough = lattice(name.charCodeAt(1) * 7), knots = loop(j => 0.012 * rough(j * 26 + 3), 1, 0);
+  /* trunks */
+  const trunk = (name, rows, depth, { sides = 56, top = rows[0][0], bottom = 690, cling = false } = {}) => {
+    const c = start(name), row = curve(rows), rough = lattice(name.charCodeAt(1) * 7), knots = loop(j => 0.012 * rough(j * 26 + 3), 1, 0);
     // Where the trunk stands at row y, and which way the first camera lies from there. Angle 0 faces +z and grows to the right of the print.
     let kept; // a whole ring asks for the same row
     const axis = y => {
@@ -673,20 +520,20 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       if (i < 0) p[1] -= 0.2; // and end under the soil
       return [...p, (2 * sx - l - r) / (r - l), sy, facing - axis(y).camera];
     });
-    const g = c.geometry(T), p = c.position;
-    g.setAttribute('rise', new T.Float32BufferAttribute(c.tone.map((_, i) => p[i * 3 + 1] - ground(p[i * 3], p[i * 3 + 2])), 1));
-    return { mesh: place(name, g, material), axis, surface, size: px(depth), row };
+    const p = c.position;
+    place(name, c, { rise: Float32Array.from(c.tone, (_, i) => p[i * 3 + 1] - ground(p[i * 3], p[i * 3 + 2])) }); // metres above the soil
+    return { axis, surface, size: px(depth), row };
   };
   await breathe();
-  const t1 = trunk('T1', T1, DEPTH.T1, bark(CUTS.T1, CUTS.T3, { caught: true }));
+  const t1 = trunk('T1', T1, DEPTH.T1);
   await breathe();
-  const t3 = trunk('T3', T3, DEPTH.T3, bark(CUTS.HELD, CUTS.T1));
+  const t3 = trunk('T3', T3, DEPTH.T3);
   await breathe();
-  const t0 = trunk('T0', T0, DEPTH.T0, bark(CUTS.T0, CUTS.T1)); // the sheet completes its front with T3 mirrored
+  const t0 = trunk('T0', T0, DEPTH.T0);
   await breathe();
-  const t4 = trunk('T4', T4, DEPTH.T4, bark(CUTS.T4, CUTS.T3)); // and this one with T1
+  const t4 = trunk('T4', T4, DEPTH.T4);
   await breathe();
-  const t2 = trunk('T2', T2, DEPTH.T2, bark(CUTS.T2, CUTS.T4, { fade: true }), { sides: 28, bottom: 760 });
+  const t2 = trunk('T2', T2, DEPTH.T2, { sides: 28, bottom: 760 });
 
   // Trunks the first camera cannot see: behind the others, or just outside the sheet.
   const upstart = (x, z, r, lean = 0, bend = 0) => {
@@ -697,16 +544,16 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     });
   };
   await breathe();
-  const t5 = trunk('T5', upstart(7.07, -5.2, 0.34, 0.02), 19.2, bark(CUTS.T4, CUTS.T0, { fade: true }), { sides: 32, cling: true });
+  const t5 = trunk('T5', upstart(7.07, -5.2, 0.34, 0.02), 19.2, { sides: 32, cling: true });
   await breathe();
-  const t6 = trunk('T6', upstart(-4.1, -5.5, 0.4, 0.17), 19.5, bark(CUTS.T0, CUTS.T4, { fade: true }), { sides: 32, cling: true });
+  const t6 = trunk('T6', upstart(-4.1, -5.5, 0.4, 0.17), 19.5, { sides: 32, cling: true });
   await breathe();
-  const t7 = trunk('T7', upstart(8.5, -2.6, 0.42, -0.03), 16.6, bark(CUTS.T3, CUTS.T1), { cling: true });
+  const t7 = trunk('T7', upstart(8.5, -2.6, 0.42, -0.03), 16.6, { cling: true });
   await breathe();
-  const t8 = trunk('T8', upstart(-8.75, -2.2, 0.46, 0.05), 16.2, bark(CUTS.T1, CUTS.T3), { cling: true });
+  const t8 = trunk('T8', upstart(-8.75, -2.2, 0.46, 0.05), 16.2, { cling: true });
 
   /* the knoll */
-  const soil = new Carving(), clod = (t, j) => { const r = mix(11.5, 0.02, t ** 0.8), a = j * TAU, x = cos(a) * r, z = sin(a) * r; return [x, ground(x, z), z, x / px(14), z / px(14), r]; };
+  const soil = start('ground'), clod = (t, j) => { const r = mix(11.5, 0.02, t ** 0.8), a = j * TAU, x = cos(a) * r, z = sin(a) * r; return [x, ground(x, z), z, x / px(14), z / px(14), r]; };
   await breathe();
   soil.tube(46, 120, clod);
   const footing = (x, z) => { // the height of its facets, for what stands on them
@@ -715,14 +562,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     return b[1] - (n[0] * (x - b[0]) + n[2] * (z - b[2])) / n[1];
   };
   await breathe();
-  place('ground', soil, ink(/* glsl */`
-    void main() {
-      vec2 p = bearing(vWorld - cameraPosition), q = vWorld.xz - vec2(.5, .6);
-      float cover = stipple(p, smoothstep(-2.7, -1.6, vWorld.y));
-      if (cover < ${dotted}) discard;
-      vec3 warm = vec3(.070, .031, .020) * exp(-q.x * q.x / 1.2 - q.y * q.y / (q.y > 0. ? 20. : 3.)); // the ink is a little browner before the hiker
-      gl_FragColor = vec4(inked(p) + warm, cover);
-    }`, { alphaToCoverage: true }));
+  place('ground', soil);
 
   const march = [5];
   while (march.at(-1) < 20) march.push(march.at(-1) + 0.1);
@@ -738,10 +578,8 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   const on = (points, z0, z1 = z0) => points.map(([x, y], i) => upright(x, y, mix(z0, z1, i / (points.length - 1))));
 
   /* radio tower: a square lattice standing corner-on, guyed to its hill */
-  const hilltop = at(269, 370, 90), step = px(90), away = unit([hilltop[0], 0, hilltop[2] - EYE.z]), across = [-away[2], 0, away[0]];
-  const mast = (u, y, w = 0) => add(at(269 + u, y, 90), away, w * step);
   await breathe();
-  const steel = new Carving();
+  const steel = start('tower');
   const corners = [[-1, 0], [0, -1], [1, 0], [0, 1]];
   // From the first camera the far faces lie exactly behind the near ones; from anywhere else the mast is square.
   const facet = (u, y, w) => at(269 + u, y, 90 + w * step);
@@ -779,45 +617,15 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     steel.rod(mast(u, 247.8, w), add(end, [0, -1, 0], (drop(hypot(x, z), Math.atan2(-z, x)) + 2) * step), r * step);
   }
   await breathe();
-  place('tower', steel, solid);
-  const lamp = place('beacon', new Carving().tube(1, 40, (t, s) => [cos(s * TAU) * t, sin(s * TAU) * t, 0, t, 0, 0]), new T.ShaderMaterial({
-    uniforms: { ...shared, centre: { value: new T.Vector3(...mast(0, 117)) }, size: { value: 40 * step } },
-    side: T.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-    vertexShader: /* glsl */`
-      uniform vec3 centre;
-      uniform float size;
-      varying vec2 vPrint;
-      void main() {
-        vPrint = position.xy * 40.;
-        gl_Position = projectionMatrix * (viewMatrix * vec4(centre, 1.) + vec4(position.xy * size, 0., 0.));
-      }`,
-    fragmentShader: PRESS + /* glsl */`
-      uniform float time;
-      varying vec2 vPrint;
-      void main() {
-        float r = length(vPrint), beat = .5 + .5 * sin(time * 1.2);
-        float halo = stipple(vPrint + 60., .92 * clamp((38. - r) / 29.6, 0., 1.) * (.75 + .25 * beat)) * step(11., r);
-        float disc = cut(10.4 + .8 * beat - r), eye = cut(3.6 - r);
-        gl_FragColor = vec4(mix(vec3(1., .133, .039), vec3(1., .973, .925), eye), max(disc, halo * .88));
-      }`,
-  }));
-  lamp.renderOrder = 5;
+  place('tower', steel);
 
   await breathe();
-  const mound = new Carving();
+  const mound = start('mound');
   mound.tube(44, 150, (t, j) => {
     const r = 262 * (1 - t) ** 1.2 + 0.01, a = j * TAU, low = drop(r, a);
     return [...add(add(add(hilltop, across, cos(a) * r * step), away, -sin(a) * r * step), [0, -1, 0], low * step), 269 + cos(a) * r, 99, 370 + low];
   });
-  const HILLTOP = `vec3(${hilltop.map(v => v.toFixed(3))})`, beside = `(269. + dot(vWorld - ${HILLTOP}, vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0])) / ${step.toFixed(5)})`;
-  const WAY = `distance(cameraPosition.xz, vec2(0., ${EYE.z.toFixed(1)}))`; // how far the camera has gone from where the print was drawn
-  // Where the hill's own cut-out stands (it is one of the tiles below) this only adds what lies beside it.
-  const knob = place('mound', mound, slopes([0.224, 0.114, 0.078], `.96 * smoothstep(530., 392., p.y) * (1. - front * smoothstep(222., 204., p.x) * smoothstep(.7, .2, ${WAY})) * (1. - smoothstep(135., 160. + min(${WAY} * 180., 50.), ${beside}) * smoothstep(440., 398. - min(${WAY} * 180., 50.), ${beside}))`, 0,
-    `bearing(vWorld - cameraPosition) - bearing(${HILLTOP} - cameraPosition)`));
-  knob.material.depthWrite = false; // or its thin edges would paint over the cut-out
-  knob.material.side = T.BackSide; // its far slope alone, whose ink runs on into the cut-out without a gap
+  place('mound', mound);
 
   /* what stands in the mist: cut-outs that carry the print's own ink and always turn to the viewer */
   // name: left, top, width and height on the print, its corner on the sheet, the print column of the trunk
@@ -869,89 +677,22 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     stand4x(name, add(p, [0, 1, 0], (STAND[name][3] * k - 9 - brow(r)) * step), step, { k, flip: chance() < 0.5, dense: 1.1, kind: 2 });
   }
   await breathe();
-  const spruces = new T.InstancedMesh(new T.BufferGeometry(), ink(/* glsl */`
-    uniform sampler2D stand;
-    uniform float front;
-    varying vec3 vPlace, vShift;
-    varying vec2 vRim, vEnds;
-    varying vec3 vThin;
-    const vec2 SHEET = vec2(524., 1595.);
-    void main() {
-      vec2 spot = mix(vPlace.xy, printed(vWorld) + vShift.xy, front * vShift.z);
-      float u = clamp(spot.x, vEnds.x, vEnds.y), ink = vPlace.z * smoothstep(60., 0., abs(spot.x - u)), rough = .5 * noise(vPlace.xy * .05) - .25; // past its ends a tile goes on as its own mirror image
-      ink *= smoothstep(0., 1., vThin.x + rough) * smoothstep(0., 1., vThin.y + rough) * smoothstep(1., .5, vThin.z + rough * .7 * smoothstep(0., .3, vThin.z));
-      float level = log2(coarse(vPlace.xy)) - .4, rim = smoothstep(0., .14, vRim.x) * smoothstep(1., .86, vRim.x) * smoothstep(1., .5, vRim.y);
-      vec2 s = vec2(2. * u - spot.x, spot.y);
-      // The ink itself, and how thick it lies around here.
-      vec2 v = vec2(textureLod(stand, snap(s) / SHEET, level).g, textureLod(stand, s / SHEET, max(level, 0.) + 2.).g), lack = vec2(1. - ink);
-      v = min((ink < 1. ? max(v - lack, 0.) * (1. + lack) : v * ink) * rim, 1.); // thinner ink keeps the heart of every dot
-      v.y = max(v.y, .75 * v.x); // a thin tip is as dark as a broad one
-      float hold = smoothstep(0., .15, max(v.x, v.y - .45));
-      if (hold < .02) discard;
-      vec3 back = beyond(vWorld - cameraPosition), c = mix(back, vec3(.03, .09, .10), v.y) + (v.y - v.x) * vec3(.45, .35, .34) + drift(spot - vShift.xy) * .6 * smoothstep(0., .25, v.y);
-      gl_FragColor = vec4(mix(back, c, hold), 1.);
-    }`, {
-    uniforms: { stand: { value: stood } },
-    transparent: true, // the darkest ink wins, so nothing has to be sorted
-    depthWrite: false,
-    side: T.DoubleSide,
-    blending: 5,
-    blendEquation: 103,
-    blendSrc: 201,
-    blendDst: 201,
-    vertex: /* glsl */`
-      attribute vec4 root, tile;
-      attribute vec3 span, shift;
-      attribute vec2 corner;
-      attribute vec2 dense, ends;
-      uniform float first, front;
-      varying vec2 vRim, vEnds;
-      varying vec3 vThin;
-      varying vec2 vPrint;
-      varying vec3 vWorld, vFacing, vPlace, vShift;
-      varying float vTone;
-      void main() {
-        vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
-        vec2 q = vec2(span.x + corner.x * span.y, corner.y * span.z);
-        vWorld = root.xyz + (right * q.x - vec3(0., 1., 0.) * q.y) * root.w;
-        vFacing = vec3(0.);
-        vPrint = vec2(0.);
-        vTone = 0.;
-        vPlace = vec3(mix(tile.xy, tile.zw, corner), dense.x * (dense.y > 2.5 ? front : dense.y > 1.8 ? 1. - first : dense.y > 1.2 ? min(2. - 2. * front, 1.) : abs(dense.y - .5) < .3 ? min(2. * front, 1.) : 1.));
-        vRim = mix(corner, vec2(.5, 0.), abs(dense.y - 1.5) < 1. ? 0. : front * front * front);
-        vEnds = ends;
-        float way = ${WAY}, gone = min(way * 180., dense.y < -1.5 ? 50. : span.y * .45); // print pixels over which the ends thin out
-        vThin = vec3(abs(dense.y - 1.) < 1.5 || gone < 1. ? vec2(9.) : vec2(corner.x, 1. - corner.x) * span.y / gone - (dense.y < -1.5 ? 0. : .6) * (1. - corner.y), abs(dense.y - 1.5) < 1. ? 0. : corner.y * smoothstep(.15, .7, way));
-        vShift = shift;
-        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
-      }`,
-  }), stands.length);
-  spruces.geometry.setAttribute('corner', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-  spruces.geometry.setAttribute('position', new T.Float32BufferAttribute(new Array(12).fill(0), 3));
-  spruces.geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  for (const [key, size] of [['root', 4], ['span', 3], ['tile', 4], ['dense', 2], ['ends', 2], ['shift', 3]]) {
-    spruces.geometry.setAttribute(key, new T.InstancedBufferAttribute(new Float32Array(stands.flatMap(t => t[key])), size));
-  }
-  spruces.name = 'spruces';
-  spruces.frustumCulled = false;
-  spruces.renderOrder = 1;
-  scene.add(spruces);
+  if (mine('spruces')) carved.spruces = Object.fromEntries(['root', 'span', 'tile', 'dense', 'ends', 'shift'].map(key => [key, new Float32Array(stands.flatMap(t => t[key]))]));
 
-  const plant = (name, make, list, material) => { // list: [position, height, girth, turn, haze]
+  const plant = (name, make, list, plain) => { // list: [position, height, girth, turn]
+    if (!mine(name)) return;
     const c = new Carving();
     make(c);
-    const mesh = new T.InstancedMesh(c.geometry(T), material, list.length), m = new T.Matrix4(), haze = [];
-    list.forEach(([p, height, girth, turn, h = [1, 1, 1]], i) => {
-      const a = cos(turn), b = sin(turn);
-      m.set(a * girth, 0, b * girth, p[0], 0, height, 0, p[1], -b * girth, 0, a * girth, p[2], 0, 0, 0, 1);
-      mesh.setMatrixAt(i, m);
-      haze.push(...h);
-    });
-    mesh.geometry.setAttribute('haze', new T.InstancedBufferAttribute(new Float32Array(haze), 3));
-    mesh.name = name;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    return mesh;
+    // A ball around each of them tells whether any of it can be in view.
+    const sides = [0, 1, 2].map(k => c.position.filter((_, i) => i % 3 === k)), middle = sides.map(side => (side.reduce((a, b) => max(a, b)) + side.reduce((a, b) => min(a, b))) / 2);
+    const far = sides[0].reduce((most, x, i) => max(most, hypot(x - middle[0], sides[1][i] - middle[1], sides[2][i] - middle[2])), 0);
+    const matrices = [], balls = [];
+    for (const [p, height, girth, turn] of list) {
+      const a = cos(turn) * girth, b = sin(turn) * girth;
+      matrices.push(a, 0, -b, 0, 0, height, 0, 0, b, 0, a, 0, p[0], p[1], p[2], 1);
+      balls.push(p[0] + a * middle[0] + b * middle[2], p[1] + height * middle[1], p[2] - b * middle[0] + a * middle[2], far * max(height, girth));
+    }
+    carved[name] = { ...c.data(plain), matrices: new Float32Array(matrices), balls: new Float32Array(balls) };
   };
   // Axes that lay a sprig along [x, y] in the plane of `out` and up, rolled about its own length.
   const tilt = (out, rise, roll) => {
@@ -964,7 +705,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   };
 
   /* boughs, stroke for stroke */
-  const fir = new Carving(), inky = ink('void main() { gl_FragColor = vec4(INK, 1.); }', { side: T.DoubleSide });
+  const fir = start('boughs');
   const metres = p => px(EYE.z - p[2]);
   const hung = z0 => (x, y, d) => { const z = typeof z0 === 'function' ? z0(x) : z0; return upright(x, y, z + d * px(EYE.z - z)); };
   const bushy = seeded(9), sprout = seeded(23);
@@ -1025,7 +766,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     }
   }
   await breathe();
-  place('boughs', fir, inky);
+  if (mine('boughs')) carved.boughs = fir.data(true);
 
   /* boughs the first camera cannot see, for the rest of the turn */
   const DROOP = 0.5, REACH = [248, 156, 135]; // a sprig leans this far down; its length in print pixels
@@ -1086,7 +827,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     return !bare && back.every(q => hypot(...sub(p, q)) > 0.5);
   })));
   [[['s0', 0, 1], ['s0', 1.45, 0.86]], [['s2', 0.1, 1], ['s3', 1.3, 1.05], ['s2', -1, 0.8]], [['s3', 0, 1], ['s1', 1.2, 1.05], ['s3', -1.1, 0.84]]].forEach((set, i) =>
-    plant('limb' + i, c => set.forEach(([name, roll, size]) => sprig(c, name, tilt([1, 0, 0], -DROOP, roll), size)), limbs[i], inky));
+    plant('limb' + i, c => set.forEach(([name, roll, size]) => sprig(c, name, tilt([1, 0, 0], -DROOP, roll), size)), limbs[i], true));
 
   const bed = (x, y, lift) => { // where something printed at x, y can lie
     let best = land(x, y, lift);
@@ -1105,17 +846,9 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     return best ?? upright(x, y, -1.7);
   };
 
-  /* ferns: silhouettes against the mist, edged with ember where they stand on black */
-  const leafy = ink(/* glsl */`
-    void main() {
-      float near = smoothstep(13.6, 12.2, distance(cameraPosition, vWorld)), facing = abs(dot(normalize(vFacing), normalize(cameraPosition - vWorld)));
-      float rag = noise(vec2(vPrint.y * .31 + vWorld.x * 40., vWorld.y * 40.)), rim = cut(.36 - .3 * rag - facing);
-      float mark = vTone > 1.5 ? 0. : vTone > .5 ? 1. - .6 * smoothstep(.12, .05, rag) : rim;
-      if (vTone > 1.1) mark *= smoothstep(-.3, .2, normalize(cameraPosition - vWorld).z); // the print's own fronds have no back
-      gl_FragColor = vec4(mix(INK, worn(vec2(vWorld.x + vWorld.z, vWorld.y) * 158.), mark * cut(near - .04 - .9 * rag)), 1.); // far off the edges break up
-    }`, { side: T.DoubleSide });
+  /* ferns */
   await breathe();
-  const ferns = new Carving();
+  const ferns = start('ferns');
   const leafs = async (z, names, flat, tone = 0, lying = tone) => {
     const hold = hung(z), put = (...at) => { // what would grow through the ground or a root lies on it
       const p = hold(...at), q = lying && bed(at[0], at[1], tone > 1.5 ? 0.015 : 0.03);
@@ -1140,7 +873,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   await leafs(x => mix(4.9, 4.3, clamp((x - 1784) / 150)), ['o1b'], 0.25, 2);
   await leafs(x => mix(4.9, 4.3, clamp((x - 1784) / 150)), ['o1'], 0.4, 1.25);
   await breathe();
-  place('ferns', ferns, leafy);
+  place('ferns', ferns);
   await breathe();
   const thickets = [[], []];
   for (let i = 0; i < 84; i++) {
@@ -1163,11 +896,11 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       sprig(c, `l${(k + i) % 4}b`, axes, size, 2);
       sprig(c, `l${(k + i) % 4}`, axes, size, 1, 3);
     }
-  }, list, leafy));
+  }, list));
 
   /* ragged grass along every crest */
   await breathe();
-  const grass = new Carving();
+  const grass = start('grass');
   for (let i = 0; i < 900; i++) {
     if (i % 100 === 0) await breathe();
     const a = chance(0, TAU), r = ground.edge(a) + chance(-1.5, 0.5), x = cos(a) * r, z = sin(a) * r, y = ground(x, z) - 0.012;
@@ -1177,11 +910,11 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     }
   }
   await breathe();
-  place('grass', grass, solid);
+  place('grass', grass);
 
   /* pale grit on the black ground */
   await breathe();
-  const grit = new Carving(), sow = seeded(512);
+  const grit = start('grit'), sow = seeded(512);
   const crumb = (x, z, size, heading = 0) => { // round specks, now and then a dull chip lying along the rows
     const chip = sow() < 0.1, a = chip ? heading + sow(-0.25, 0.25) : sow(0, TAU), b = chip ? 0 : sow(-0.2, 1.4), far = size * (chip ? sow(5, 10) : sow(0.8, 2.2));
     grit.needle([x, ground(x, z) + size * 0.6, z], [cos(a) * cos(b) * far, abs(sin(b)) * far, sin(a) * cos(b) * far], size * sow(0.5, 1), chip ? sow(0, 0.2) : sow(0.35, 0.8));
@@ -1195,16 +928,11 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   }
   for (let i = 0; i < 700; i++) { const a = -PI / 2 + sow(-1.25, 1.25), r = sow(4.6, 8.6); crumb(cos(a) * r, sin(a) * r, px(11), a + PI / 2); }
   await breathe();
-  place('grit', grit, ink('void main() { gl_FragColor = vec4(vTone < .3 ? EMBER * vec3(.95, 1.1, 1.3) * (.6 + 2. * vTone) : vec3(.86, .72, .53) * vTone, 1.); }'));
+  place('grit', grit);
 
   /* fallen twigs, on the soil or over the roots of a trunk */
-  const embers = ink(/* glsl */`
-    void main() {
-      float rag = noise(vec2(vPrint.x * 5. + vWorld.x * 9., vPrint.y * .22)) * .6 + noise(vec2(vPrint.x * 11., vPrint.y * .7 + vWorld.z * 7.)) * .4;
-      gl_FragColor = vec4(mix(INK, worn(vec2(vWorld.x, vWorld.z + vWorld.y) * 158.), smoothstep(.16, .26, rag)), 1.);
-    }`);
   await breathe();
-  const wood = new Carving(), feet = [t0, t1, t3, t4, t7, t8].map(t => t.axis(640).centre);
+  const wood = start('wood'), feet = [t0, t1, t3, t4, t7, t8].map(t => t.axis(640).centre);
   const lying = line => { // a twig rests on its lowest points and arches between them
     const n = line.length, mean = k => line.reduce((sum, p) => sum + p[k], 0) / n, x = mean(0), y = mean(1);
     const spread = k => Math.max(...line.map(p => p[k])) - Math.min(...line.map(p => p[k]));
@@ -1251,59 +979,12 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     wood.stroke(line.map(p => [p[0], p[1], base(p) - p[1] + p[3], p[3]]), { put, wide: () => size, axes: [out, [0, -1, 0], [-out[2], 0, out[0]]], flat: 1 });
   }
   await breathe();
-  place('wood', wood, embers);
+  place('wood', wood);
 
-  /* the listener: one black shape, picked out by a broken line of ember just inside its upper edge */
-  const pelt = (extra = '', { hand = 0, home = [0, 0, 0], top = '' } = {}) => ink(/* glsl */`
-    varying float vAlong;
-    varying vec3 vRest;
-    uniform sampler2D coat;
-    uniform float first, front, grid${top && ', time'};
-    // How far, in pixels of the print, this point lies from where f reaches a level.
-    float off(float f, float level) { return abs(f - level) / max(length(vec2(dFdx(f), dFdy(f))), 1e-5) * grid; }
-    float stroke(float away, float wide) { return smoothstep(.7, -.7, (away - max(wide, .5 * grid)) / max(grid, .6)); }
-    void main() {
-      vec3 n = normalize(vFacing), v = normalize(cameraPosition - vWorld), s = mat3(viewMatrix) * n;
-      float f = abs(dot(n, v)), lit = dot(s, vec3(-.56, .81, .17));
-      float rag = noise(vec2(vAlong * 9., vPrint.x * 5. + 3.)) * .45 + noise(vec2(vAlong * 31., vPrint.x * 7.)) * .35 + noise(vec2(vAlong * 83., 5.)) * .2;
-      float rag2 = noise(vec2(vAlong * 13. + 50., 7.)) * .6 + noise(vec2(vAlong * 47. + 50., 9.)) * .4;
-      float rim = max(stroke(off(f, vTone), .5 + .9 * rag) * smoothstep(.36, .44, rag), stroke(off(f, min(.97, vTone + .13)), .3 + .5 * rag2) * step(.58, rag2)) * smoothstep(.15, .3, lit);
-      rim *= vPrint.x < 5. ? smoothstep(.15, .5, vAlong) : 1.; // no hard cap where a thigh starts
-      rim *= 1. - .85 * first * step(5.6, vWorld.x);
-      float line = vTone > 3.5 ? step(.5, rag2) : vTone > 2.5 ? step(.12, rag) : vTone > 0. ? rim : 0.;
-      // ribs, and the seam that runs down from the shoulder
-      float j = vPrint.x - 10., body = step(-.5, j), sideways = abs(cos(j * 1.0472)), rib = fract((vPrint.y - 10.44 - .085 * sin(j * 1.0472)) * 13.);
-      float cage = cut(.05 + .06 * sideways - abs(rib - .5)) * step(.46, rag) * smoothstep(10.42, 10.6, vPrint.y) * step(vPrint.y, 11.12) * step(.45, sideways) * step(-.15, lit) * smoothstep(.42, .16, fwidth(vPrint.y) * 13.);
-      line = max(line, body * cage * (1. - first));
-      vec2 spot = printed(vRest);
-      line *= 1. - first * step(vTone, 2.5) * smoothstep(.62, .42, vWorld.x - 3.35) * smoothstep(2.35, 2.05, vWorld.y) * step(.42, noise(vec2(spot.y * .16, 11.)));
-      ${extra}
-      // The print lets the hind legs go in dots, with a slit of sky between them.
-      float slit = spot.x - 1941. - (spot.y - 297.) * .573, hold = slit < 0. ? smoothstep(446., 262., spot.y) : smoothstep(442., 306., spot.y);
-      hold *= smoothstep(-.8, .8, abs(slit) - 6.5 * smoothstep(292., 388., spot.y));
-      float worn = front * step(5.6, vRest.x) * smoothstep(.75, .45, vRest.z), cover = stipple(spot, mix(1., hold, worn));
-      // Its own ink on the print, for as long as it is seen from the front. On the sheet: colours, how much of the mist is covered, and what is shown (1 the body, half the hand).
-      vec2 q = snap(clamp(spot - vec2(1384., 140.), vec2(1.5), vec2(654.5, 498.5)));
-      float lod = log2(coarse(spot)) - .5, shown = textureLod(coat, (q + vec2(1312., 0.)) / vec2(1968., 500.), lod).g * 2.;
-      float own = clamp(shown - ${hand ? '0.' : '1.'}, 0., 1.) * first * mix(smoothstep(.02, .3, dot(n, normalize(vec3(0., ${EYE.y}, ${EYE.z}) - vRest))), 1., front);
-      cover = mix(cover, textureLod(coat, (q + vec2(656., 0.)) / vec2(1968., 500.), lod).g, smoothstep(.9, 1., front));
-      if (cover < mix(.01, .14, worn * smoothstep(392., 430., spot.y))) discard; // down there a frond stands behind the dots
-      vec3 a = abs(n), c = mix(inked((a.y > max(a.x, a.z) ? vRest.xz : a.x > a.z ? vRest.zy + 7. : vRest.xy) * 158.), vec3(.90, .28, .15), line);
-      c = mix(c, textureLod(coat, q / vec2(1968., 500.), lod).rgb, own);${top}
-      gl_FragColor = vec4(mix(beyond(vWorld - cameraPosition), c, cover), 1.);
-    }`, {
-    side: T.DoubleSide,
-    uniforms: { coat: { value: coat4 } },
-    vertex: VERTEX.replace('void main() {', 'attribute float sway;\nuniform float time, front;\nvarying float vAlong;\nvarying vec3 vRest;\nvoid main() {').replace('vPrint = uv;', `vPrint = uv;
-      vAlong = uv.y;
-      vRest = position + normal * ${hand ? '0.' : '.009 * front'} + vec3(${home.map(v => v.toFixed(4))}); // a little too large for the print, which then cuts it out
-      world.xyz += mat3(model) * normal * ${hand ? '0.' : '.009 * front'};
-      world.xyz += sway * vec3(.010 * sin(time * .42), .014 * sin(time * .78), 0.);
-      vWorld = world.xyz;`),
-  });
+  /* the listener */
   const inset = (px, wide) => sqrt(1 - (1 - px / wide) ** 2); // how far a wall `wide` pixels across has turned away `px` inside its edge
   await breathe();
-  const beast = new Carving();
+  const beast = start('beast');
   const torso = curve([ // print x: centre y, half height, depth, how much slimmer than tall
     [1462, 243, 21, 1.12, 0.9], [1482, 242, 22, 1.13, 0.9], [1500, 241, 18, 1.14, 0.9], [1526, 238.5, 14.5, 1.15, 0.9], [1552, 236.5, 15, 1.15, 0.88], [1580, 236, 22, 1.12, 0.8], [1598, 238, 36, 1.08, 0.7],
     [1613, 243, 52, 1.05, 0.62], [1632, 252, 76, 1.02, 0.56], [1660, 251, 87, 1, 0.52], [1676, 249.8, 90, 0.95, 0.49], [1700, 250, 92, 0.86, 0.46], [1750, 245, 87, 0.62, 0.44], [1800, 230, 67, 0.38, 0.46],
@@ -1357,7 +1038,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
     return { p, row, facing };
   };
   await breathe();
-  const claws = new Carving(), grip = px(11), palm = t3.surface(414, -2.64, 0.06);
+  const claws = start('claws'), grip = px(11), palm = t3.surface(414, -2.64, 0.06);
   const finger = (line, radii, from) => {
     const n = line.length - 1, trace = curve(line.map(([x, y], i) => [i / n, x, y])), r = curve(radii.map((w, i) => [i / (radii.length - 1), w])), rows = [], edge = [], under = [];
     const first = rest3(...trace(0), 0.05), lead = 4;
@@ -1396,42 +1077,28 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   beast.limb([[...upright(1713, 396, 1.74), 15.5 * 12.26 / PRINT.focal], [...add(upright(1712, 408, 1.86), [0, 0, 0]), 0.082], [...palm, 0.06]], { sides: 14, steps: 12, tone: -1 });
 
   await breathe();
-  const swayed = (carving, weight) => {
-    const g = carving.geometry(T), w = new Float32Array(g.attributes.position.count);
-    for (let i = 0; i < w.length; i++) w[i] = weight([carving.position[i * 3], carving.position[i * 3 + 1], carving.position[i * 3 + 2]]);
-    return g.setAttribute('sway', new T.Float32BufferAttribute(w, 1));
-  };
+  const swayed = ({ position }, weight) => ({ sway: Float32Array.from({ length: position.length / 3 }, (_, i) => weight([position[i * 3], position[i * 3 + 1], position[i * 3 + 2]])) });
   const still = p => ease(0.5, 1.7, p[1]) * ease(0.12, 0.75, hypot(...sub(p, palm)));
-  place('beast', swayed(beast, still), pelt());
-  await breathe();
-  place('claws', swayed(claws, () => 0), pelt('', { hand: 1 }));
+  place('beast', beast, swayed(beast, still));
+  place('claws', claws, swayed(claws, () => 0));
 
   // The dish: its outline is the print's, thrown on a plane that looks left past the camera.
   const OVAL = [43, 44.5, 46.5, 50.5, 56.5, 63.5, 72.5, 84.5, 92.5, 88, 76, 66, 56.5, 49.5, 45, 42, 39.5, 38, 37, 36.5, 37, 37.5, 38.5, 40.5, 43, 46.5, 50.5, 56.5, 63, 71, 77.5, 82.5, 86, 86, 83, 77, 71, 65, 59.5, 53.5, 49, 45.5, 43, 41, 39.5, 39, 39.7, 41.2];
   const oval = curve([...OVAL.slice(-3).map((r, i) => [i - 3, r]), ...OVAL.map((r, i) => [i, r]), ...OVAL.slice(0, 4).map((r, i) => [48 + i, r])]);
-  const eye = [0, EYE.y, EYE.z], hub = upright(1434, 232, 1.25), look = unit([-0.62, -0.1, 0.78]);
+  const eye = [0, EYE.y, EYE.z];
   await breathe();
-  const dish = new Carving();
+  const dish = start('dish');
   dish.tube(44, 72, (t, j) => {
     const front = t < 0.5, rho = max(front ? t * 2 : 2 - t * 2, 0.002), a = j * TAU, [r] = oval(j * 48);
     const ray = sub(upright(1434 + cos(a) * r * rho, 232 + sin(a) * r * rho, 1.25), eye), p = add(eye, ray, dot(sub(hub, eye), look) / dot(ray, look));
     const deep = front ? 0.1 * (1 - rho * rho) * ease(1, 0.9, rho) + 0.008 : 0.02 + 0.18 * (1 - rho * rho);
     return [...sub(add(p, look, -deep), hub), j, front ? rho : 2 - rho, 0];
   }, true);
-  const pale = /* glsl */`
-      float pupil = min(length(spot - vec2(1423., 244.5)), length(spot - vec2(1453., 230.5))), blink = abs(fract(time / 9.96) - .424);
-      c = mix(c, CREAM, cut(4.8 - pupil) * step(vPrint.y, 1.) * step(.01, blink));`; // the print dots two pale eyes in the dish
-  const head = place('dish', swayed(dish, () => 1), pelt(/* glsl */`
-      float turn = vPrint.x * 6.2832, side = dot(vec2(cos(turn), sin(turn)), vec2(.80, -.60));
-      float chip = noise(vec2(vPrint.x * 42., 3.)) * .7 + noise(vec2(vPrint.x * 130., 8.)) * .3;
-      line = cut(.026 * smoothstep(.02, .75, side) - abs(vPrint.y - .945)) * smoothstep(.02, .12, side) * step(mix(.6, .2, smoothstep(-.1, .6, side)), chip);
-      line = max(line, cut(.02 - abs(vPrint.y - 1.35)) * step(.45, chip));`, { home: hub, top: eyes ? pale : '' }));
-  head.position.set(...hub);
-  const socket = add(hub, look, -0.17);
+  place('dish', dish, swayed(dish, () => 1));
 
-  /* the hiker: every part is lofted from its outline on the print and wears the print itself */
+  /* the hiker: every part is lofted from its outline on the print */
   await breathe();
-  const hiker = new Carving(), M = px(EYE.z), BLANK = [1250, 395]; // a spot of plain ink on the sheet
+  const hiker = start('hiker'), BLANK = [1250, 395]; // a spot of plain ink on the sheet
   const squircle = (a, k) => [Math.sign(cos(a)) * abs(cos(a)) ** (2 / k), Math.sign(sin(a)) * abs(sin(a)) ** (2 / k)];
   // skin(x, y, z, facing) -> where a point reads the sheet when seen from the front, and across when seen from the side.
   const wear = (skin, build) => {
@@ -1602,9 +1269,458 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   wear(flat(1220, 1, -0.1), () => shoe([[1197, 'sole', 1197.5, 664.5, 0.022], [1200, 'sole', 1200, 661.5, 0.036], [1205, 'sole', 1205, 659, 0.046], [1210, 'sole', 1209.8, 656, 0.049], [1214, 'sole', 1210.5, 648, 0.048], [1221, 667, 1215, 641, 0.046], [1230, 663.5, 1225, 637.5, 0.044], [1239, 659, 1234.5, 638.3, 0.042], [1245, 655.5, 1240, 642.5, 0.034], [1248.2, 653, 1243.5, 648, 0.02]], -0.1));
 
   await breathe();
-  const dyed = hiker.geometry(T);
-  dyed.setAttribute('gap', new T.Float32BufferAttribute(hiker.tone.map((_, i) => gap[i] ?? 1), 1));
-  place('hiker', dyed, ink(/* glsl */`
+  place('hiker', hiker, { gap: Float32Array.from(hiker.tone, (_, i) => gap[i] ?? 1) });
+
+  /* the beam */
+  await breathe();
+  const cone = start('beam');
+  cone.tube(24, 64, (t, j) => {
+    const d = mix(0.15, throwing + 0.1, t), a = j * TAU, r = d * SKIN;
+    return [...add(add(add(source, shine, d), level, cos(a) * r * girth4[0]), lofty, sin(a) * r * girth4[1]), j, t, 0];
+  }, true);
+  place('beam', cone);
+
+  /* pale flecks drifting through the clearing */
+  await breathe();
+  const drift = seeded(404), specks = [];
+  while (specks.length < 210) {
+    const a = drift(0, TAU), r = 5.6 * sqrt(drift()), p = [cos(a) * r, drift(0.15, 3.1), sin(a) * r], [x, y] = seen(p);
+    if (x < 1010 || x > 1290 || y < 370 || y > 690) specks.push(...p); // none on the hiker's face
+  }
+  if (mine('motes')) carved.motes = { position: new Float32Array(specks) };
+  return carved;
+}
+
+/* ---------- the sheets ---------- */
+
+// Lifted from the print: the hiker, the cuts of the five trunks unrolled side by side, what stands in the mist, the face of the moon, the listener and the tooth of the inks.
+const PRINTS = ['camper', 'bark', 'spruce', 'moon', 'listener', 'grain'];
+async function unpack(name) {
+  const url = new URL(`assets/${name}-print.webp`, import.meta.url).href;
+  try { // a bitmap is unpacked off the page and goes to the card as it is
+    const response = await fetch(url);
+    if (response.ok) return await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  } catch { /* an older browser */ }
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
+}
+// Three grey tiles side by side become the three colours of one that repeats.
+function weave(image) {
+  const width = image.width / 3, height = image.height;
+  const pen = Object.assign(document.createElement('canvas'), { width: image.width, height }).getContext('2d', { willReadFrequently: true });
+  pen.drawImage(image, 0, 0);
+  const from = pen.getImageData(0, 0, width * 3, height).data, woven = pen.createImageData(width, height), to = woven.data;
+  for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
+    const j = (y * width * 3 + x) * 4;
+    to[i] = from[j];
+    to[i + 1] = from[j + width * 4];
+    to[i + 2] = from[j + width * 8];
+    to[i + 3] = 255;
+  }
+  pen.canvas.width = width;
+  pen.putImageData(woven, 0, 0);
+  return pen.canvas;
+}
+
+/* ---------- the clearing ---------- */
+
+// breathe: see carve. smooth: whether edges are smoothed, by the canvas unless the page says otherwise.
+export async function clearing(T, scene, renderer, { eyes = false, breathe = () => {}, smooth = renderer?.getContext().getContextAttributes().antialias !== false } = {}) {
+  // The meshes come first and stand empty, so that the card compiles their shaders while the worker still carves.
+  // first: 1 while the camera stands where the print was drawn, front: the same but gone within a few degrees; grid: pixels of the print under one pixel of the screen
+  const dotted = smooth ? '.02' : '.5'; // the least cover that is printed: with plain edges a pixel is inked or it is not
+  const shared = { time: { value: 0 }, first: { value: 1 }, front: { value: 1 }, grid: { value: 1 }, teeth: { value: null } };
+  const ink = (fragment, options = {}) => {
+    const { uniforms = {}, vertex = VERTEX, ...rest } = options;
+    return new T.ShaderMaterial({
+      uniforms: { ...shared, ...uniforms },
+      vertexShader: vertex,
+      fragmentShader: pressed(INPUTS + fragment),
+      ...rest,
+    });
+  };
+  const blank = { center: new T.Vector3(), radius: 1000 }, plants = []; // nothing asks for the true size, so nobody has to measure
+  const ready = mesh => Object.assign(mesh.geometry, { boundingSphere: blank }) && mesh;
+  // order: what hides a lot is drawn first, and the far paper last, so that hardly any ink is printed twice.
+  const place = (name, material, order = 0, geometry = new T.BufferGeometry()) => {
+    const mesh = ready(new T.Mesh(geometry, material));
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    scene.add(mesh);
+    return mesh;
+  };
+  const plant = (name, material, order = 0) => {
+    const mesh = ready(new T.InstancedMesh(new T.BufferGeometry(), material, 1));
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.boundingSphere = blank;
+    mesh.renderOrder = order;
+    scene.add(mesh);
+    plants.push({ mesh });
+    return mesh;
+  };
+  const Attribute = Object.getPrototypeOf(T.Float32BufferAttribute); // takes an array as it is, without a copy
+  const SIZES = { index: 1, uv: 2, tone: 1, rise: 1, sway: 1, gap: 1 };
+  const fill = (geometry, data) => {
+    for (const [key, array] of Object.entries(data)) {
+      const attribute = new Attribute(array, SIZES[key] ?? 3);
+      if (key === 'index') geometry.setIndex(attribute); else geometry.setAttribute(key, attribute);
+    }
+  };
+  const disc = columns => { // a round card, one metre from its middle to its edge
+    const { tone, ...data } = new Carving().tube(1, columns, (t, s) => [cos(s * TAU) * t, sin(s * TAU) * t, 0, 0, 0, 0]).data(), geometry = new T.BufferGeometry();
+    fill(geometry, data);
+    return geometry;
+  };
+  const sheets = Object.fromEntries(PRINTS.map(name => [name, { value: null }]));
+  shared.teeth = sheets.grain;
+
+  /* sky: flat red over a low band of mist, with the moon printed on it */
+  const sky = place('sky', new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    uniforms: { ...shared, face: sheets.moon, brim: { value: PRINT.height } }, // brim: rows of the print between the bottom of the frame and the edge its sky wears along
+    vertexShader: /* glsl */`
+      varying vec3 vRay;
+      void main() {
+        vRay = position;
+        gl_Position = (projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.)).xyww; // behind everything
+      }`,
+    fragmentShader: pressed(/* glsl */`
+      varying vec3 vRay;
+      uniform sampler2D face;
+      uniform float brim, grid;
+      void main() {
+        vec3 d = normalize(vRay);
+        vec2 p = bearing(d);
+        vec3 c = paper(p);
+        // Black wear along the top edge of the sheet.
+        float size = coarse(p), worn = grain(mat2(.8, .6, -.6, .8) * p * vec2(.62, .9) + 220.), below = brim - gl_FragCoord.y * grid;
+        float limit = mix(.95, 2.7, smoothstep(-4., 70., below)) + .7 * (noise(p * vec2(.021, .04) + 260.) - .5) + 4. * smoothstep(48., 96., below);
+        c = mix(c, mix(INK, vec3(.55, .10, .04), smoothstep(8., 60., below)), .92 * smoothstep(-.25, .25, worn - limit));
+
+        vec2 m = moon(d);
+        float rim = 156. + (noise(m * .04) - .5) * 1.2 - length(m);
+        if (rim > -3.) {
+          vec2 spot = vec2(160. + m.x, 160. - m.y);
+          c = mix(c, textureLod(face, mix(snap(spot), spot, smoothstep(1., 1.6, size)) / 320., log2(size) - .5 * smoothstep(1.9, 1., size)).rgb, cut(rim));
+        }
+        gl_FragColor = vec4(c, 1.);
+      }`),
+  }), 0.5, new T.SphereGeometry(400, 48, 24));
+
+  /* far hills: curtains of dots that thin out into the mist */
+  const slopes = (tint, density, fringe = 0, lie = 'p') => ink(/* glsl */`
+    uniform vec3 tint;
+    uniform float front;
+    float tops(float x) {
+      float best = 0.;
+      for (int k = -1; k < 2; k++) {
+        float i = floor(x / 10.) + float(k), h = mix(4., 24., hash(vec2(i, 5.)) * hash(vec2(i, 9.)));
+        float t = 1. - abs(x - (i + .2 + .6 * hash(vec2(i, 2.))) * 10.) / (h * .36);
+        best = max(best, h * (t - .2 * fract(t * 3.6)));
+      }
+      return best;
+    }
+    void main() {
+      vec2 p = vec2(vPrint.x, vTone);
+      float d = vPrint.y, thick = (${density}) * (1. + .2 * (noise(p * .05) - .5)), size = coarse(p), held = smoothstep(0., .25, thick);
+      vec2 q = ${lie};
+      float edge = cut(d ${fringe ? '+ tops(p.x)' : '- noise(vec2(p.x * .3, 3.)) * 2.2'});
+      if (edge < ${dotted} || thick < .01) discard;
+      float n = tooth(q, coarse(q)).y, pale = .2 * smoothstep(.5, .9, thick); // in the dark of a hill the light dots stand out
+      vec3 c = mix(paper(bearing(vWorld - cameraPosition)), tint, thick);
+      c += (n + pale * (n * n - 1.)) * held * calm(size, .55) * vec3(.083, .062, .061);
+      c += drift(q) * .8 * held + vec3(0., .028, .025) * smoothstep(0., .2, thick) * smoothstep(.46, .32, thick) - vec3(0., .026, .04) * smoothstep(5., 0., d) * held;
+      gl_FragColor = vec4(c, edge);
+    }`, { uniforms: { tint: { value: new T.Vector3(...tint) } }, alphaToCoverage: true, side: T.DoubleSide });
+
+  const solid = ink(/* glsl */`
+    uniform float grid;
+    void main() {
+      float wear = .5 * fleck(vec2(vWorld.x + vWorld.z, vWorld.y) * 158., 19., 3., grid) * step(distance(cameraPosition, vWorld), 30.);
+      gl_FragColor = vec4(mix(INK, EMBER, wear), 1.);
+    }`, { side: T.DoubleSide });
+  place('ridge', slopes([0.36, 0.183, 0.135], '.64 * clamp(1. - d / 88., 0., 1.) * smoothstep(520., 410., p.y) * max(1. - .3 * smoothstep(-930., -740., p.x) * smoothstep(-205., -330., p.x) - .8 * smoothstep(70., 275., p.x) - .2 * smoothstep(275., 420., p.x), smoothstep(1100., 1600., p.x))'), 0.4);
+  place('forest', slopes([0.3, 0.135, 0.095], '(.16 + .46 * exp(-max(d, 0.) / 34.)) * smoothstep(545., 430., p.y) * max(smoothstep(-1090., -1600., p.x), smoothstep(1000., 1500., p.x))', 1), 0.3);
+
+  /* the flashlight */
+  const vector = v => ({ value: new T.Vector3(...v) });
+  const torch = { source: vector(source), shine: vector(shine), level: vector(level), lofty: vector(lofty) };
+  const TORCH = /* glsl */`
+    uniform vec3 source, shine, level, lofty;
+    const vec2 SPREAD = vec2(${girth4});
+    float within(vec3 p) { vec3 r = p - source; return length(vec2(dot(r, level), dot(r, lofty)) / SPREAD) / max(dot(r, shine), 1e-3); }
+  `;
+
+  /* trunks wear the print's own cuts: [middle and half width of a column on the sheet, 1 = mend the place where the hand lies] */
+  const CUTS = { T1: [240, 240, 0], T3: [728, 240, 1], HELD: [728, 240, 0], T0: [1096, 120, 1], T4: [1344, 120, 0], T2: [1532, 60, 0] };
+  const RISING = VERTEX.replace('void main() {', 'attribute float rise;\nvarying float vRise;\nvoid main() {\n  vRise = rise;'); // metres above the soil
+  const bark = (front, back, { fade = false, caught = false } = {}) => {
+    return ink(/* glsl */`
+      uniform sampler2D cuts;
+      uniform float first, front;
+      uniform vec3 nigh, rear; // the columns it wears in front and behind
+      ${caught ? TORCH : ''}
+      varying float vRise;
+      vec2 thin(vec2 cut, float k) { // a cut runs out as a finer line, not a paler one
+        float mark = max(cut.x + k - 1., 0.) * (2. - k);
+        return vec2(mark, min(cut.y * k * (2. - k), mark + cut.y * k * k));
+      }
+      // The cuts, sharp and soft: the red of the print is blurrier than its light and dark, so its fine lines are pale with a red fringe.
+      vec2 tap(vec3 spot, float across, float y) {
+        vec2 span = vec2(spot.y * fwidth(across), fwidth(y)); // of one screen pixel on the sheet
+        float size = max(span.x, span.y);
+        y = y < 0. ? 270. - abs(mod(-y, 540.) - 270.) : min(y, 692.); // above the sheet the cuts run down and up again, short of the claws
+        float low = 452. + 125. * noise(vec2(across * 26., 5.));
+        if (spot.z * step(across, .55 + .6 * step(spot.x, 1000.)) > .5 && y > 292. && y < low) y = 584. - y; // T0 keeps its own cuts at the right
+        vec2 place = vec2(spot.x + spot.y * across, y + .5) / vec2(1600., 704.);
+        float mark = texture2D(cuts, place).g;
+        return vec2(mix(smoothstep(.2, .7, mark), mark, smoothstep(.45, 1.1, sqrt(span.x * span.y))), texture2D(cuts, place, min(1.2, .5 * log2(1. + 13. / (size * size)))).g); // a cut seen up close keeps its edge
+      }
+      void main() {
+        vec3 n = normalize(vFacing), v = normalize(cameraPosition - vWorld);
+        float facing = dot(n, v), turn = vTone < -3.14159 ? vTone + 6.28319 : vTone, side = abs(turn), lim = mix(1.08, 1.76, first);
+        float ahead = smoothstep(lim + .05, lim - .13, side), behind = smoothstep(lim - .13, lim + .05, side) * smoothstep(3.1416, 3., side);
+        float pulled = smoothstep(1.35, 2.2, facing / max(cos(side), .02)) * (1. - front * front); // cuts the print shows nearly edge on would smear
+        ahead *= 1. - pulled;
+        behind = max(behind, pulled * smoothstep(3.1416, 3., side));
+        float u = clamp(vPrint.x, -.985, .985), w = (side - 2.0944) * (turn < 0. ? -.87 : .87);
+        float rag = noise(vec2(vTone * 23., vWorld.y * 6.)), shown = mix(smoothstep(.1, .4, facing - .2 * rag), 1., first);
+        float left = shown * smoothstep(692., 676., vPrint.y) * mix(smoothstep(.0, .06, vRise - .05 * rag), 1., first);
+        vec2 near = tap(nigh, u, vPrint.y), far = tap(rear, w, vPrint.y), q = vec2(vTone * 95., vWorld.y * 175.);
+        vec2 mark = max(thin(near, ahead * smoothstep(1.002, mix(.955, .985, first), abs(vPrint.x)) * left), thin(far, behind * left));
+        float line = clamp(1.95 * mark.x - .9 * mark.y, 0., 1.1);
+        vec3 c = mix(INK, inked(q), .5) * (1. - .5 * min(line, 1.)) + line * (vec3(.555, .505, .465) + tooth(q, coarse(q)).y * vec3(.07, .052, .056)) + mark.y * vec3(.275, -.29, -.34);
+        c = max(c, INK * .6);
+        ${caught ? `
+        float pool = cut(1. - within(vWorld)) * smoothstep(-.02, .22, -dot(n, shine));
+        c = mix(c, mix(EMBER * 1.1, CREAM, smoothstep(.1, .6, pool)), smoothstep(.09, .2, max(near.y * ahead, far.y * behind)) * step(.04, pool) * shown);` : ''}
+        ${fade ? `
+        float thick = smoothstep(mix(-2.2, .05, first), mix(-1., 1.5, first), vWorld.y);
+        c = mix(vec3(.38, .08, .03), c, smoothstep(.3, .8, thick));
+        vec2 mist = bearing(vWorld - cameraPosition);
+        c = mix(paper(mist) * mix(vec3(1.), vec3(1.01, .9, .83), smoothstep(.03, .2, thick) * first), c, stipple(mist, thick));
+        if (thick < .03) discard;` : ''}
+        gl_FragColor = vec4(c, 1.);
+      }`, { vertex: RISING, uniforms: { cuts: sheets.bark, nigh: vector(front), rear: vector(back), ...(caught ? torch : {}) } });
+  };
+  for (const [name, front, back, options] of [
+    ['T1', 'T1', 'T3', { caught: true }], ['T3', 'HELD', 'T1'], ['T0', 'T0', 'T1'], ['T4', 'T4', 'T3'], // the sheet completes the front of T0 with T3 mirrored, and that of T4 with T1
+    ['T2', 'T2', 'T4', { fade: true }], ['T5', 'T4', 'T0', { fade: true }], ['T6', 'T0', 'T4', { fade: true }], ['T7', 'T3', 'T1'], ['T8', 'T1', 'T3']]) place(name, bark(CUTS[front], CUTS[back], options), -8);
+
+  /* the knoll */
+  place('ground', ink(/* glsl */`
+    void main() {
+      vec2 p = bearing(vWorld - cameraPosition), q = vWorld.xz - vec2(.5, .6);
+      float cover = stipple(p, smoothstep(-2.7, -1.6, vWorld.y));
+      if (cover < ${dotted}) discard;
+      vec3 warm = vec3(.070, .031, .020) * exp(-q.x * q.x / 1.2 - q.y * q.y / (q.y > 0. ? 20. : 3.)); // the ink is a little browner before the hiker
+      gl_FragColor = vec4(inked(p) + warm, cover);
+    }`, { alphaToCoverage: true }), -7);
+
+  /* radio tower: a square lattice standing corner-on, guyed to its hill */
+  place('tower', solid);
+  place('beacon', new T.ShaderMaterial({
+    uniforms: { ...shared, centre: { value: new T.Vector3(...mast(0, 117)) }, size: { value: 40 * step } },
+    side: T.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */`
+      uniform vec3 centre;
+      uniform float size;
+      varying vec2 vPrint;
+      void main() {
+        vPrint = position.xy * 40.;
+        gl_Position = projectionMatrix * (viewMatrix * vec4(centre, 1.) + vec4(position.xy * size, 0., 0.));
+      }`,
+    fragmentShader: pressed(/* glsl */`
+      uniform float time;
+      varying vec2 vPrint;
+      void main() {
+        float r = length(vPrint), beat = .5 + .5 * sin(time * 1.2);
+        float halo = stipple(vPrint + 60., .92 * clamp((38. - r) / 29.6, 0., 1.) * (.75 + .25 * beat)) * step(11., r);
+        float disc = cut(10.4 + .8 * beat - r), eye = cut(3.6 - r);
+        gl_FragColor = vec4(mix(vec3(1., .133, .039), vec3(1., .973, .925), eye), max(disc, halo * .88));
+      }`),
+  }), 5, disc(40));
+
+  const HILLTOP = `vec3(${hilltop.map(v => v.toFixed(3))})`, beside = `(269. + dot(vWorld - ${HILLTOP}, vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0])) / ${step.toFixed(5)})`;
+  const WAY = `distance(cameraPosition.xz, vec2(0., ${EYE.z.toFixed(1)}))`; // how far the camera has gone from where the print was drawn
+  // Where the hill's own cut-out stands (it is one of the tiles below) this only adds what lies beside it.
+  const knob = place('mound', slopes([0.224, 0.114, 0.078], `.96 * smoothstep(530., 392., p.y) * (1. - front * smoothstep(222., 204., p.x) * smoothstep(.7, .2, ${WAY})) * (1. - smoothstep(135., 160. + min(${WAY} * 180., 50.), ${beside}) * smoothstep(440., 398. - min(${WAY} * 180., 50.), ${beside}))`, 0,
+    `bearing(vWorld - cameraPosition) - bearing(${HILLTOP} - cameraPosition)`), 0.6);
+  knob.material.depthWrite = false; // or its thin edges would paint over the cut-out
+  knob.material.side = T.BackSide; // its far slope alone, whose ink runs on into the cut-out without a gap
+
+  /* what stands in the mist: cut-outs that carry the print's own ink and always turn to the viewer */
+  const spruces = new T.InstancedMesh(new T.BufferGeometry(), ink(/* glsl */`
+    uniform sampler2D stand;
+    uniform float front;
+    varying vec3 vPlace, vShift;
+    varying vec2 vRim, vEnds;
+    varying vec3 vThin;
+    const vec2 SHEET = vec2(524., 1595.);
+    void main() {
+      vec2 spot = mix(vPlace.xy, printed(vWorld) + vShift.xy, front * vShift.z);
+      float u = clamp(spot.x, vEnds.x, vEnds.y), ink = vPlace.z * smoothstep(60., 0., abs(spot.x - u)), rough = .5 * noise(vPlace.xy * .05) - .25; // past its ends a tile goes on as its own mirror image
+      ink *= smoothstep(0., 1., vThin.x + rough) * smoothstep(0., 1., vThin.y + rough) * smoothstep(1., .5, vThin.z + rough * .7 * smoothstep(0., .3, vThin.z));
+      float level = log2(coarse(vPlace.xy)) - .4, rim = smoothstep(0., .14, vRim.x) * smoothstep(1., .86, vRim.x) * smoothstep(1., .5, vRim.y);
+      vec2 s = vec2(2. * u - spot.x, spot.y);
+      // The ink itself, and how thick it lies around here.
+      vec2 v = vec2(textureLod(stand, snap(s) / SHEET, level).g, textureLod(stand, s / SHEET, max(level, 0.) + 2.).g), lack = vec2(1. - ink);
+      v = min((ink < 1. ? max(v - lack, 0.) * (1. + lack) : v * ink) * rim, 1.); // thinner ink keeps the heart of every dot
+      v.y = max(v.y, .75 * v.x); // a thin tip is as dark as a broad one
+      float hold = smoothstep(0., .15, max(v.x, v.y - .45));
+      if (hold < .02) discard;
+      vec3 back = beyond(vWorld - cameraPosition), c = mix(back, vec3(.03, .09, .10), v.y) + (v.y - v.x) * vec3(.45, .35, .34) + drift(spot - vShift.xy) * .6 * smoothstep(0., .25, v.y);
+      gl_FragColor = vec4(mix(back, c, hold), 1.);
+    }`, {
+    uniforms: { stand: sheets.spruce },
+    transparent: true, // the darkest ink wins, so nothing has to be sorted
+    depthWrite: false,
+    side: T.DoubleSide,
+    blending: 5,
+    blendEquation: 103,
+    blendSrc: 201,
+    blendDst: 201,
+    vertex: /* glsl */`
+      attribute vec4 root, tile;
+      attribute vec3 span, shift;
+      attribute vec2 corner;
+      attribute vec2 dense, ends;
+      uniform float first, front;
+      varying vec2 vRim, vEnds;
+      varying vec3 vThin;
+      varying vec2 vPrint;
+      varying vec3 vWorld, vFacing, vPlace, vShift;
+      varying float vTone;
+      void main() {
+        vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        vec2 q = vec2(span.x + corner.x * span.y, corner.y * span.z);
+        vWorld = root.xyz + (right * q.x - vec3(0., 1., 0.) * q.y) * root.w;
+        vFacing = vec3(0.);
+        vPrint = vec2(0.);
+        vTone = 0.;
+        vPlace = vec3(mix(tile.xy, tile.zw, corner), dense.x * (dense.y > 2.5 ? front : dense.y > 1.8 ? 1. - first : dense.y > 1.2 ? min(2. - 2. * front, 1.) : abs(dense.y - .5) < .3 ? min(2. * front, 1.) : 1.));
+        vRim = mix(corner, vec2(.5, 0.), abs(dense.y - 1.5) < 1. ? 0. : front * front * front);
+        vEnds = ends;
+        float way = ${WAY}, gone = min(way * 180., dense.y < -1.5 ? 50. : span.y * .45); // print pixels over which the ends thin out
+        vThin = vec3(abs(dense.y - 1.) < 1.5 || gone < 1. ? vec2(9.) : vec2(corner.x, 1. - corner.x) * span.y / gone - (dense.y < -1.5 ? 0. : .6) * (1. - corner.y), abs(dense.y - 1.5) < 1. ? 0. : corner.y * smoothstep(.15, .7, way));
+        vShift = shift;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
+      }`,
+  }), 1);
+  spruces.geometry.setAttribute('corner', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  spruces.geometry.setAttribute('position', new T.Float32BufferAttribute(new Array(12).fill(0), 3));
+  spruces.geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  ready(spruces).boundingSphere = blank;
+  spruces.name = 'spruces';
+  spruces.frustumCulled = false;
+  spruces.renderOrder = 1;
+  scene.add(spruces);
+
+  /* boughs, stroke for stroke */
+  const inky = options => new T.ShaderMaterial({ // one flat ink, which needs nothing but the place
+    uniforms: shared,
+    vertexShader: 'void main() {\n  vec4 world = vec4(position, 1.);\n  #ifdef USE_INSTANCING\n    world = instanceMatrix * world;\n  #endif\n  gl_Position = projectionMatrix * (viewMatrix * world);\n}',
+    fragmentShader: pressed('void main() { gl_FragColor = vec4(INK, 1.); }'),
+    ...options,
+  }), black = inky({ side: T.DoubleSide });
+  place('boughs', black, -10);
+  for (const name of ['limb0', 'limb1', 'limb2']) plant(name, black, -10);
+
+  /* ferns: silhouettes against the mist, edged with ember where they stand on black */
+  const leafy = ink(/* glsl */`
+    void main() {
+      float near = smoothstep(13.6, 12.2, distance(cameraPosition, vWorld)), facing = abs(dot(normalize(vFacing), normalize(cameraPosition - vWorld)));
+      float rag = noise(vec2(vPrint.y * .31 + vWorld.x * 40., vWorld.y * 40.)), rim = cut(.36 - .3 * rag - facing);
+      float mark = vTone > 1.5 ? 0. : vTone > .5 ? 1. - .6 * smoothstep(.12, .05, rag) : rim;
+      if (vTone > 1.1) mark *= smoothstep(-.3, .2, normalize(cameraPosition - vWorld).z); // the print's own fronds have no back
+      gl_FragColor = vec4(mix(INK, worn(vec2(vWorld.x + vWorld.z, vWorld.y) * 158.), mark * cut(near - .04 - .9 * rag)), 1.); // far off the edges break up
+    }`, { side: T.DoubleSide });
+  place('ferns', leafy);
+  for (const name of ['thicket0', 'thicket1']) plant(name, leafy);
+
+  /* ragged grass along every crest */
+  place('grass', solid);
+
+  /* pale grit on the black ground */
+  place('grit', ink('void main() { gl_FragColor = vec4(vTone < .3 ? EMBER * vec3(.95, 1.1, 1.3) * (.6 + 2. * vTone) : vec3(.86, .72, .53) * vTone, 1.); }'));
+
+  /* fallen twigs, on the soil or over the roots of a trunk */
+  const embers = ink(/* glsl */`
+    void main() {
+      float rag = noise(vec2(vPrint.x * 5. + vWorld.x * 9., vPrint.y * .22)) * .6 + noise(vec2(vPrint.x * 11., vPrint.y * .7 + vWorld.z * 7.)) * .4;
+      gl_FragColor = vec4(mix(INK, worn(vec2(vWorld.x, vWorld.z + vWorld.y) * 158.), smoothstep(.16, .26, rag)), 1.);
+    }`);
+  place('wood', embers);
+
+  /* the listener: one black shape, picked out by a broken line of ember just inside its upper edge */
+  const pelt = (extra = '', { hand = 0, home = [0, 0, 0], top = '' } = {}) => ink(/* glsl */`
+    varying float vAlong;
+    varying vec3 vRest;
+    uniform sampler2D coat;
+    uniform float first, front, grid${top && ', time'};
+    // How far, in pixels of the print, this point lies from where f reaches a level.
+    float off(float f, float level) { return abs(f - level) / max(length(vec2(dFdx(f), dFdy(f))), 1e-5) * grid; }
+    float stroke(float away, float wide) { return smoothstep(.7, -.7, (away - max(wide, .5 * grid)) / max(grid, .6)); }
+    void main() {
+      vec3 n = normalize(vFacing), v = normalize(cameraPosition - vWorld), s = mat3(viewMatrix) * n;
+      float f = abs(dot(n, v)), lit = dot(s, vec3(-.56, .81, .17));
+      float rag = noise(vec2(vAlong * 9., vPrint.x * 5. + 3.)) * .45 + noise(vec2(vAlong * 31., vPrint.x * 7.)) * .35 + noise(vec2(vAlong * 83., 5.)) * .2;
+      float rag2 = noise(vec2(vAlong * 13. + 50., 7.)) * .6 + noise(vec2(vAlong * 47. + 50., 9.)) * .4;
+      float rim = max(stroke(off(f, vTone), .5 + .9 * rag) * smoothstep(.36, .44, rag), stroke(off(f, min(.97, vTone + .13)), .3 + .5 * rag2) * step(.58, rag2)) * smoothstep(.15, .3, lit);
+      rim *= vPrint.x < 5. ? smoothstep(.15, .5, vAlong) : 1.; // no hard cap where a thigh starts
+      rim *= 1. - .85 * first * step(5.6, vWorld.x);
+      float line = vTone > 3.5 ? step(.5, rag2) : vTone > 2.5 ? step(.12, rag) : vTone > 0. ? rim : 0.;
+      // ribs, and the seam that runs down from the shoulder
+      float j = vPrint.x - 10., body = step(-.5, j), sideways = abs(cos(j * 1.0472)), rib = fract((vPrint.y - 10.44 - .085 * sin(j * 1.0472)) * 13.);
+      float cage = cut(.05 + .06 * sideways - abs(rib - .5)) * step(.46, rag) * smoothstep(10.42, 10.6, vPrint.y) * step(vPrint.y, 11.12) * step(.45, sideways) * step(-.15, lit) * smoothstep(.42, .16, fwidth(vPrint.y) * 13.);
+      line = max(line, body * cage * (1. - first));
+      vec2 spot = printed(vRest);
+      line *= 1. - first * step(vTone, 2.5) * smoothstep(.62, .42, vWorld.x - 3.35) * smoothstep(2.35, 2.05, vWorld.y) * step(.42, noise(vec2(spot.y * .16, 11.)));
+      ${extra}
+      // The print lets the hind legs go in dots, with a slit of sky between them.
+      float slit = spot.x - 1941. - (spot.y - 297.) * .573, hold = slit < 0. ? smoothstep(446., 262., spot.y) : smoothstep(442., 306., spot.y);
+      hold *= smoothstep(-.8, .8, abs(slit) - 6.5 * smoothstep(292., 388., spot.y));
+      float worn = front * step(5.6, vRest.x) * smoothstep(.75, .45, vRest.z), cover = stipple(spot, mix(1., hold, worn));
+      // Its own ink on the print, for as long as it is seen from the front. On the sheet: colours, how much of the mist is covered, and what is shown (1 the body, half the hand).
+      vec2 q = snap(clamp(spot - vec2(1384., 140.), vec2(1.5), vec2(654.5, 498.5)));
+      float lod = log2(coarse(spot)) - .5, shown = textureLod(coat, (q + vec2(1312., 0.)) / vec2(1968., 500.), lod).g * 2.;
+      float own = clamp(shown - ${hand ? '0.' : '1.'}, 0., 1.) * first * mix(smoothstep(.02, .3, dot(n, normalize(vec3(0., ${EYE.y}, ${EYE.z}) - vRest))), 1., front);
+      cover = mix(cover, textureLod(coat, (q + vec2(656., 0.)) / vec2(1968., 500.), lod).g, smoothstep(.9, 1., front));
+      if (cover < mix(.01, .14, worn * smoothstep(392., 430., spot.y))) discard; // down there a frond stands behind the dots
+      vec3 a = abs(n), c = mix(inked((a.y > max(a.x, a.z) ? vRest.xz : a.x > a.z ? vRest.zy + 7. : vRest.xy) * 158.), vec3(.90, .28, .15), line);
+      c = mix(c, textureLod(coat, q / vec2(1968., 500.), lod).rgb, own);${top}
+      gl_FragColor = vec4(mix(beyond(vWorld - cameraPosition), c, cover), 1.);
+    }`, {
+    side: T.DoubleSide,
+    uniforms: { coat: sheets.listener },
+    vertex: VERTEX.replace('void main() {', 'attribute float sway;\nuniform float time, front;\nvarying float vAlong;\nvarying vec3 vRest;\nvoid main() {').replace('vPrint = uv;', `vPrint = uv;
+      vAlong = uv.y;
+      vRest = position + normal * ${hand ? '0.' : '.009 * front'} + vec3(${home.map(v => v.toFixed(4))}); // a little too large for the print, which then cuts it out
+      world.xyz += mat3(model) * normal * ${hand ? '0.' : '.009 * front'};
+      world.xyz += sway * vec3(.010 * sin(time * .42), .014 * sin(time * .78), 0.);
+      vWorld = world.xyz;`),
+  });
+  place('beast', pelt());
+  place('claws', pelt('', { hand: 1 }));
+  const pale = /* glsl */`
+      float pupil = min(length(spot - vec2(1423., 244.5)), length(spot - vec2(1453., 230.5))), blink = abs(fract(time / 9.96) - .424);
+      c = mix(c, CREAM, cut(4.8 - pupil) * step(vPrint.y, 1.) * step(.01, blink));`; // the print dots two pale eyes in the dish
+  const head = place('dish', pelt(/* glsl */`
+      float turn = vPrint.x * 6.2832, side = dot(vec2(cos(turn), sin(turn)), vec2(.80, -.60));
+      float chip = noise(vec2(vPrint.x * 42., 3.)) * .7 + noise(vec2(vPrint.x * 130., 8.)) * .3;
+      line = cut(.026 * smoothstep(.02, .75, side) - abs(vPrint.y - .945)) * smoothstep(.02, .12, side) * step(mix(.6, .2, smoothstep(-.1, .6, side)), chip);
+      line = max(line, cut(.02 - abs(vPrint.y - 1.35)) * step(.45, chip));`, { home: hub, top: eyes ? pale : '' }));
+  head.position.set(...hub);
+
+  /* the hiker wears the print itself */
+  const hiker = place('hiker', ink(/* glsl */`
     uniform sampler2D sheet;
     uniform float first, front;
     varying float vGap;
@@ -1615,18 +1731,11 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       vec3 c = mix(mix(dye(vPrint), dye(vPrint - vec2(180., -36.) * step(1262., vPrint.x)), front), dye(vec2(vTone, vPrint.y)), side);
       float rim = max(cut(.17 + .12 * noise(vPrint * .22) - dot(n, v)), cut(max(.006 + .006 * noise(vPrint * .3), 1.5 * fwidth(vGap)) - vGap)) * (1. - first);
       gl_FragColor = vec4(mix(c, INK, rim), 1.);
-    }`, { vertex: VERTEX.replace('void main() {', 'attribute float gap;\nvarying float vGap;\nvoid main() {\n  vGap = gap;'), uniforms: { sheet: { value: stamp } } }));
-  place('outline', dyed, ink('void main() { gl_FragColor = vec4(INK, 1.); }', { side: T.BackSide, vertex: 'uniform float first;\n' + VERTEX.replace('gl_Position', 'world.xyz += normalize(vFacing + vec3(1e-6)) * .0078 * (1. - .85 * first);\n  gl_Position') }));
+    }`, { vertex: VERTEX.replace('void main() {', 'attribute float gap;\nvarying float vGap;\nvoid main() {\n  vGap = gap;'), uniforms: { sheet: sheets.camper } }), -6);
+  place('outline', ink('void main() { gl_FragColor = vec4(INK, 1.); }', { side: T.BackSide, vertex: 'uniform float first;\n' + VERTEX.replace('gl_Position', 'world.xyz += normalize(vFacing + vec3(1e-6)) * .0078 * (1. - .85 * first);\n  gl_Position') }), 0, hiker.geometry);
 
   /* the beam: rays engraved along its length, bounded by a hairline on each side */
-  const SKIN = 1.24; // the cone is this much wider than the light, to leave room for the hairlines
-  await breathe();
-  const cone = new Carving();
-  cone.tube(24, 64, (t, j) => {
-    const d = mix(0.15, throwing + 0.1, t), a = j * TAU, r = d * SKIN;
-    return [...add(add(add(source, shine, d), level, cos(a) * r * girth4[0]), lofty, sin(a) * r * girth4[1]), j, t, 0];
-  }, true);
-  const beam = place('beam', cone, ink(/* glsl */`
+  place('beam', ink(/* glsl */`
     uniform float first;
     ${TORCH}
     void main() {
@@ -1647,13 +1756,10 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       float show = max(ink * inside, hair) * smoothstep(.12, .5, length(cross(shine, normalize(eye))));
       vec3 light = mix(vec3(1., .89, .635), vec3(1., .937, .65), smoothstep(.5, .06, t));
       gl_FragColor = vec4(mix(light, vec3(1., .984, .83), smoothstep(.06, .0, t)), show);
-    }`, { uniforms: torch, transparent: true, depthWrite: false }));
-  beam.renderOrder = 6;
+    }`, { uniforms: torch, transparent: true, depthWrite: false }), 6);
 
   const facing4 = (centre, size, fragment, order) => { // a print that always turns to the viewer; vPrint runs in pixels of the sheet
-    const card = new Carving();
-    card.tube(1, 48, (t, s) => [cos(s * TAU) * t, sin(s * TAU) * t, 0, 0, 0, 0]);
-    const mesh = place('', card, new T.ShaderMaterial({
+    return place('', new T.ShaderMaterial({
       uniforms: { ...shared, age: { value: 10 }, centre: vector(centre), size: { value: size * M }, shine: torch.shine },
       side: T.DoubleSide,
       transparent: true,
@@ -1668,14 +1774,12 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
           vToward = dot(shine, normalize(cameraPosition - centre));
           gl_Position = projectionMatrix * (viewMatrix * vec4(centre, 1.) + vec4(position.xy * size, .04, 0.));
         }`,
-      fragmentShader: `${PRESS}
+      fragmentShader: pressed(`
         uniform float time, age;
         varying vec2 vPrint;
         varying float vToward;
-        ${fragment}`,
-    }));
-    mesh.renderOrder = order;
-    return mesh;
+        ${fragment}`),
+    }), order, disc(48));
   };
   const spark = facing4(add(lens, shine, 0.002), 40, /* glsl */`
     uniform float first;
@@ -1710,14 +1814,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
   ripple.visible = false;
 
   /* pale flecks drifting through the clearing */
-  await breathe();
-  const drift = seeded(404), flecks = new T.BufferGeometry(), specks = [];
-  while (specks.length < 210) {
-    const a = drift(0, TAU), r = 5.6 * sqrt(drift()), p = [cos(a) * r, drift(0.15, 3.1), sin(a) * r], [x, y] = seen(p);
-    if (x < 1010 || x > 1290 || y < 370 || y > 690) specks.push(...p); // none on the hiker's face
-  }
-  flecks.setAttribute('position', new T.Float32BufferAttribute(specks, 3));
-  const motes = new T.Points(flecks, new T.ShaderMaterial({
+  const motes = new T.Points(new T.BufferGeometry(), new T.ShaderMaterial({
     uniforms: { ...shared, tall: { value: PRINT.height } },
     transparent: true,
     depthWrite: false,
@@ -1737,6 +1834,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
         gl_FragColor = vec4(mix(vec3(1., .62, .36), vec3(1., .80, .52), step(.45, vSeed)), smoothstep(.5, .16, r) * .9);
       }`,
   }));
+  ready(motes);
   motes.name = 'motes';
   motes.frustumCulled = false;
   motes.renderOrder = 4;
@@ -1744,13 +1842,55 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
 
   /* camera */
   const camera = new T.PerspectiveCamera(20, 2.7, 0.1, 900);
+  renderer?.compile(scene, camera); // from here on the card is busy
+  const [prints, carved] = await Promise.all([renderer && Promise.all(PRINTS.map(name => early?.[name] ?? unpack(name))), (async () => await early?.carved ?? carve(breathe))()]);
+  await breathe();
+  prints?.forEach((image, i) => {
+    const texture = sheets[PRINTS[i]].value = new T.CanvasTexture(PRINTS[i] === 'grain' ? weave(image) : image);
+    if (PRINTS[i] === 'grain') texture.wrapS = texture.wrapT = T.RepeatWrapping;
+    texture.flipY = false;
+    texture.anisotropy = 4;
+  });
+  for (const mesh of scene.children) {
+    const { matrices, balls, ...data } = carved[mesh.name] ?? {};
+    if (mesh === spruces) {
+      for (const [key, array] of Object.entries(data)) mesh.geometry.setAttribute(key, new T.InstancedBufferAttribute(array, array.length / (data.dense.length / 2)));
+      mesh.count = data.dense.length / 2;
+    } else fill(mesh.geometry, data);
+    if (!matrices) continue;
+    mesh.instanceMatrix = new T.InstancedBufferAttribute(matrices, 16);
+    mesh.instanceMatrix.setUsage(35048); // it changes as the camera goes round
+    mesh.count = matrices.length / 16;
+    Object.assign(plants.find(plant => plant.mesh === mesh), { all: matrices.slice(), balls, shown: '' });
+  }
+  // Of the boughs and ferns that stand all round, only those in view are drawn.
+  const sight = new T.Matrix4();
+  function sift() {
+    camera.updateMatrixWorld();
+    const e = sight.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+    const walls = [[0, 1], [0, -1], [1, 1], [1, -1]].map(([k, way]) => { // left, right, bottom, top
+      const wall = [0, 4, 8, 12].map(i => e[i + 3] + way * e[i + k]);
+      return wall.map(v => v / hypot(wall[0], wall[1], wall[2]));
+    });
+    for (const plant of plants) {
+      const { mesh, all, balls } = plant, list = [];
+      for (let i = 0; i < balls.length; i += 4) if (walls.every(([a, b, c, d]) => a * balls[i] + b * balls[i + 1] + c * balls[i + 2] + d > -balls[i + 3])) list.push(i / 4);
+      const shown = list.join();
+      if (shown === plant.shown) continue;
+      plant.shown = shown;
+      list.forEach((i, to) => mesh.instanceMatrix.array.set(all.subarray(i * 16, i * 16 + 16), to * 16));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.count = list.length;
+    }
+  }
+
   const arm = hypot(EYE.z, EYE.y - EYE.aim), rest = Math.asin((EYE.y - EYE.aim) / arm);
   const spin = new T.Matrix4(), swing = new T.Vector3(), home = new T.Vector3(...sub(hub, socket)), pivot = new T.Vector3(...socket);
   const toward = unit(cross(look, unit(sub(upright(1108, 428, 0), hub)))), upward = unit(cross(cross(look, [0, 1, 0]), look)), sideways = unit(cross(look, [0, 1, 0]));
   let view = frame(PRINT.width / PRINT.height), aspect = PRINT.width / PRINT.height;
   return {
     camera,
-    dispose() { for (const texture of [stamp, cuts, stood, moonlit, coat4, teeth]) texture?.dispose(); },
+    dispose() { for (const { value } of Object.values(sheets)) value?.dispose(); },
     get turn() { return view.turn; },
     resize(shape, cap = 0, free) { // cap: how much of its height a bar covers at the top
       aspect = shape;
@@ -1772,6 +1912,7 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       camera.projectionMatrix.elements[8] = (view.x - PRINT.width / 2) * ease(0.2, 1, cos(yaw - view.turn)) / (aspect * view.rows / 2) - 2 * aside;
       camera.projectionMatrix.elements[9] = (PRINT.height / 2 - view.y) / (view.rows / 2);
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      if (renderer) sift();
       motes.material.uniforms.tall.value = renderer ? renderer.domElement.height * PRINT.height / view.rows : PRINT.height;
 
       // The dish hangs on its neck: it drifts, follows the pointer a little and snaps toward a pulse once the first ring gets there.
@@ -1785,4 +1926,28 @@ export async function clearing(T, scene, renderer, { eyes = false, breathe = () 
       ripple.material.uniforms.age.value = age;
     },
   };
+}
+
+/* ---------- a head start ---------- */
+
+// The same file runs as three workers, which only carve. On the page they and the sheets are under way as soon as the file is here.
+const early = typeof document === 'undefined' ? null : Object.fromEntries(PRINTS.map(name => [name, unpack(name)]));
+if (early) {
+  for (const print of Object.values(early)) print.catch(() => {}); // whoever waits for it hears of it
+  const begun = []; // a worker comes in by way of the page: only once it has begun may the page be held
+  early.carved = Promise.all([0, 1, 2].map(share => new Promise((resolve, reject) => {
+    const worker = new Worker(import.meta.url, { type: 'module', name: `camp-relay ${share}` });
+    let begin;
+    begun.push(new Promise(done => begin = done));
+    worker.onmessage = ({ data }) => {
+      if (data === 'begun') return begin();
+      worker.terminate();
+      data ? resolve(data) : reject();
+    };
+    worker.onerror = reject;
+  }))).then(shares => Object.assign({}, ...shares)).catch(() => null); // without workers the page carves for itself
+  clearing.begun = Promise.race([Promise.all(begun), early.carved]);
+} else if (typeof WorkerGlobalScope !== 'undefined' && /^camp-relay \d$/.test(self.name)) {
+  postMessage('begun');
+  carve(undefined, Number(self.name.at(-1))).catch(() => null).then(carved => postMessage(carved, carved ? Object.values(carved).flatMap(part => Object.values(part).map(array => array.buffer)) : []));
 }

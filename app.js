@@ -18,10 +18,13 @@
   clock();
   setInterval(clock, 15000);
 
+  const themeColors = { dark: '#0c0d0f', light: '#f9f9f7' };
   function applyTheme(theme) {
-    root.dataset.theme = theme;
+    if (root.dataset.theme !== theme) root.dataset.theme = theme;
     $('#theme').ariaLabel = 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode';
-    $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+    const color = themeColors[theme] || '#0c0d0f';
+    const meta = $('meta[name=theme-color]');
+    if (meta.content !== color) meta.content = color;
   }
   function toggleTheme() {
     applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -113,8 +116,11 @@
           'Milliseconds for three steps, ten repeats. Browser tool v0.2.0 includes a quiet wait and a change check.',
       }[set] + ' December 2026. Lower is better.';
   }
-  $('#metric').onchange = $('#dataset').onchange = chart;
-  chart();
+  let charted = false;
+  $('#metric').onchange = $('#dataset').onchange = () => {
+    charted = true;
+    chart();
+  };
 
   const cards = all('[data-study]');
   const titles = {
@@ -131,7 +137,13 @@
     const next = cards[(index + 1) % cards.length].dataset.study;
     for (const section of all('.page section')) section.hidden = section.id !== id;
     $('#category').textContent = id === 'oss' ? 'Agent systems' : 'Interactive worlds';
-    if (id === 'oss') $('#benchmark').open = true;
+    if (id === 'oss') {
+      if (!charted) {
+        charted = true;
+        chart();
+      }
+      $('#benchmark').open = true;
+    }
     if (id === 'products') $('[data-product=camp]').click();
     $('#study-title').textContent = titles[id];
     $('.next').textContent = 'Next: ' + titles[next] + ' →';
@@ -253,19 +265,19 @@
     if (terminal.open) return terminal.close();
     if (study.open) study.close();
     terminal.showModal();
+    fitPalette();
     query.value = '';
     filter();
     query.focus();
   }
   // Keep the search field above a mobile software keyboard.
   function fitPalette() {
-    if (!window.visualViewport) return;
+    if (!terminal.open || !window.visualViewport) return;
     const available = window.visualViewport.height;
     terminal.style.setProperty('--keyboard', Math.max(110, available - 28) + 'px');
     terminal.style.bottom = Math.max(0, innerHeight - available - 2 * window.visualViewport.offsetTop) + 'px';
   }
   window.visualViewport?.addEventListener('resize', fitPalette);
-  fitPalette();
   $('#command').onclick = togglePalette;
   query.oninput = filter;
   query.onkeydown = (event) => {
