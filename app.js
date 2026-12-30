@@ -164,6 +164,14 @@
     if (location.hash !== '#' + id) history.pushState(null, '', '#' + id);
     section.scrollIntoView();
   }
+  function press(control) {
+    const button = $('.dock ' + control);
+    if (button.hidden) response.textContent = 'The 3D forest is not running.';
+    else {
+      terminal.close();
+      button.click();
+    }
+  }
   const projects = all('[data-project]').map((link) => {
     const key = link.pathname.split('/').filter(Boolean).at(-1);
     const title = link.textContent.trim();
@@ -171,13 +179,16 @@
     return [key === 'aurelia' ? 'play' : 'repo', label, () => location.assign(link.href)];
   });
   const shortcuts = [
+    ['clearing', 'Back to the 3D forest', () => jump('top')],
+    ['spiral', 'Pause or restart the forest', () => press('[data-spin]')],
+    ['pulse', 'Send a pulse through the woods', () => press('[data-pulse]')],
     ['wrapped', 'Explore 2026 T3 Wrapped', () => jump('wrapped')],
     ['projects', 'AI infrastructure and agent systems', () => jump('work')],
     ['benchmark', 'Compare browser tools', () => openStudy('oss')],
     ['worlds', 'Interactive worlds and 3D lab', () => jump('worlds')],
     ['oss', 'Upstream open source', () => jump('upstream')],
     ['products', 'Game notes', () => openStudy('products')],
-    ['play', 'Don’t Scream · Camp Relay', () => location.assign($('.print').href)],
+    ['play', 'Don’t Scream · Camp Relay', () => location.assign($('.play-game').href)],
     ['radio', 'Turn the Camp Relay R-03 in 3D', () => location.assign('radio/')],
     ['glb', 'Download the Camp Relay radio GLB 3D model', () => $('.radio-feature [download]').click()],
     ['roblox', 'Research and 3D tools', () => jump('roblox')],

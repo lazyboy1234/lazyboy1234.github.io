@@ -2,7 +2,20 @@
   'use strict';
   if (!window.IntersectionObserver || !window.ResizeObserver) return;
 
-  // Both previews share a single lazy copy of the standalone viewer's engine.
+  const TURN = Math.PI * 2;
+  const SCROLL = TURN; // the whole page is one turn around the hiker
+  const DRIFT = 0.02; // radians a second while nobody touches the page: five minutes a turn
+  const FOLLOW = 7; // how closely the woods follow the scroll, 1/s
+  const FASTEST = 3; // radians a second, however far a link jumps
+
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+  const ease = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // Both views share a single lazy copy of the standalone viewer's engine.
   let dependency;
   function engine() {
     return dependency ??= new Promise((resolve, reject) => {
@@ -14,6 +27,507 @@
     });
   }
 
+  // Long work is done in short stretches, so that the page can scroll and answer in between.
+  function stretches(most = 8) {
+    let since = performance.now();
+    return async () => {
+      if (performance.now() - since < most) return;
+      await (window.scheduler?.yield ? window.scheduler.yield() : new Promise(go => setTimeout(go)));
+      since = performance.now();
+    };
+  }
+
+  // NVIDIA's OpenGL driver now and then leaves out a whole shape while it smooths the edges of a canvas,
+  // but not in a buffer of our own. So the engine draws into one as if it were the canvas, and `show` copies the picture over.
+  function buffered(gl) {
+    const own = gl.createFramebuffer(), bind = gl.bindFramebuffer.bind(gl), aim = gl.drawBuffers.bind(gl);
+    const parts = [
+      [gl.COLOR_ATTACHMENT0, gl.getContextAttributes().alpha ? gl.RGBA8 : gl.RGB8],
+      [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24],
+    ].map(part => [gl.createRenderbuffer(), ...part]);
+    let width, height;
+    gl.bindFramebuffer = (target, buffer) => bind(target, buffer ?? own);
+    gl.drawBuffers = list => aim(list[0] === gl.BACK ? [gl.COLOR_ATTACHMENT0] : list);
+    return {
+      fit() {
+        if (width === gl.drawingBufferWidth && height === gl.drawingBufferHeight) return;
+        width = gl.drawingBufferWidth;
+        height = gl.drawingBufferHeight;
+        bind(gl.FRAMEBUFFER, own);
+        for (const [buffer, place, format] of parts) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+          gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, width, height);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, place, gl.RENDERBUFFER, buffer);
+        }
+      },
+      show() {
+        bind(gl.DRAW_FRAMEBUFFER, null);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        bind(gl.FRAMEBUFFER, own);
+      },
+    };
+  }
+
+  // One 3D view over its still. It loads when it is nearly needed, draws only while it can be seen,
+  // and without WebGL it leaves the still where it is.
+  function stage(frame, { make, alpha, after, buttons, bind, fit, step, pose }) {
+    let canvas = frame.querySelector('canvas');
+    const still = frame.querySelector('picture') ?? frame.querySelector('img');
+    const events = new AbortController();
+    const on = (node, name, fn) => node?.addEventListener(name, fn, { signal: events.signal });
+    let intervals = [], spent = 0, calm = 0, slow, raised = false, tuned = false;
+    let active = false, disposed = false, ready = false, warming = false, drawn = 0;
+    let scene, renderer, buffer, view, request, previous, busy = 0;
+    let width, height, density, sharpest = 2;
+    let settle;
+    const settled = new Promise(resolve => settle = resolve);
+
+    function release() {
+      const resources = new Set();
+      scene?.traverse((object) => {
+        if (object.geometry) resources.add(object.geometry);
+        if (object.shadow) resources.add(object.shadow);
+        if (!object.material) return;
+        for (const material of [object.material].flat()) {
+          resources.add(material);
+          for (const item of Object.values(material)) if (item?.isTexture) resources.add(item);
+        }
+      });
+      for (const item of resources) item.dispose();
+      view?.dispose?.();
+      renderer?.dispose();
+    }
+    function stop() {
+      cancelAnimationFrame(request);
+      previous = request = undefined;
+    }
+    function fallback(error) {
+      if (disposed) return;
+      disposed = true;
+      near.disconnect();
+      observer.disconnect();
+      sizes.disconnect();
+      events.abort();
+      stop();
+      canvas.hidden = true;
+      still.hidden = false;
+      buttons.forEach(button => button.hidden = true);
+      if (!warming) release();
+      if (error) console.warn('3D preview unavailable:', error);
+      settle();
+    }
+
+    function schedule() {
+      if (view && active && !document.hidden && !disposed && !request) request = requestAnimationFrame(draw);
+    }
+    function render() {
+      buffer?.fit();
+      renderer.render(scene, view.camera);
+      buffer?.show();
+    }
+    function paint() {
+      pose(view);
+      render();
+    }
+    function draw(now) {
+      request = undefined;
+      if (disposed || !active || document.hidden) return;
+      if (busy === 1 && now - previous < 12) return schedule(); // the slow drift needs no more than 60 frames a second
+      const passed = previous ? now - previous : 0;
+      previous = now;
+      if (ready && passed) pace(passed);
+      busy = step(Math.min(passed / 1000, 0.2));
+      paint();
+      if (!ready && ++drawn > 2) {
+        ready = true;
+        canvas.hidden = false;
+        still.hidden = true;
+        buttons.forEach(button => button.hidden = false);
+        settle();
+      }
+      if (busy || !ready) schedule();
+      else previous = undefined;
+    }
+    // A graphics card that cannot keep up gets fewer pixels instead of fewer frames. They come back when it was only busy
+    // for a moment, and when fewer did not help: a phone that saves power shows 30 frames a second, however small they are.
+    function pace(passed) {
+      if (tuned) return;
+      intervals.push(passed);
+      spent += passed;
+      if (spent < 750 || intervals.length < 5) return;
+      const middle = intervals.sort((a, b) => a - b)[intervals.length >> 1];
+      intervals = [];
+      spent = 0;
+      if (middle > 25) {
+        slow ??= middle;
+        if (density > 0.7) {
+          tuned = raised && calm < 4; // slow again right after more pixels: that many are too many
+          sharpest = Math.max(0.7, density * 0.78);
+        } else if (middle > slow * 0.85) {
+          tuned = true;
+          sharpest = 2;
+        }
+        calm = 0;
+        raised = false;
+      } else {
+        slow = undefined;
+        calm = middle < 21 ? calm + 1 : 0;
+        if (calm < 8 || sharpest === 2 || density < sharpest) return;
+        sharpest = Math.min(2, density / 0.78);
+        calm = 0;
+        raised = true;
+      }
+      resize();
+    }
+    function resize() {
+      if (!view || disposed) return;
+      const { clientWidth: w, clientHeight: h } = frame;
+      if (!w || !h) return;
+      const ratio = Math.min(sharpest, window.devicePixelRatio || 1, Math.sqrt(5.4e6 / (w * h)));
+      if (w === width && h === height && ratio === density) return;
+      width = w;
+      height = h;
+      density = ratio;
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(w, h, false);
+      fit(view, w, h);
+      paint(); // a resized canvas starts out empty
+      schedule();
+    }
+    async function mount() {
+      try {
+        await after;
+        let gl = canvas.getContext('webgl2', { alpha, antialias: true });
+        const info = gl?.getExtension('WEBGL_debug_renderer_info'), card = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
+        // Without a graphics card smooth edges take more than half the time, so there they stay plain.
+        const plain = /swiftshader|llvmpipe|basic render/i.test(card), lossy = /nvidia.*opengl/i.test(card);
+        if (plain || lossy) {
+          // A canvas keeps the context it was given first, so a copy takes its place.
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+          canvas.replaceWith(canvas = canvas.cloneNode());
+          gl = canvas.getContext('webgl2', { alpha, antialias: false });
+        }
+        if (!gl) return fallback();
+        if (lossy) buffer = buffered(gl);
+        if (plain) {
+          sharpest = 0.7;
+          tuned = true;
+        }
+        on(canvas, 'webglcontextlost', () => fallback());
+        const [T, build] = await Promise.all([engine(), make()]);
+        if (disposed) return;
+        renderer = new T.WebGLRenderer({ canvas, context: gl, alpha });
+        scene = new T.Scene();
+        const breathe = stretches(), parts = [];
+        view = await build(T, scene, renderer, { breathe, smooth: !plain });
+        if (disposed) return release();
+        warming = true;
+        // Where the browser compiles shaders off the main thread, let it finish behind the still.
+        if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, view.camera);
+        // Then the scene goes to the graphics card piece by piece.
+        scene.traverse(part => part.geometry && parts.push([part, part.visible]));
+        for (const [part] of parts) part.visible = false;
+        for (const [part] of parts) {
+          if (disposed) break;
+          part.visible = true;
+          render();
+          part.visible = false;
+          await breathe();
+        }
+        for (const [part, shown] of parts) part.visible = shown;
+        warming = false;
+        if (disposed) return release();
+        if (gl.isContextLost()) return fallback();
+        bind({ canvas, on, schedule });
+        resize();
+        sizes.observe(frame);
+      } catch (error) {
+        warming = false;
+        fallback(error);
+      }
+    }
+    function update() {
+      if (!active || document.hidden) return stop();
+      resize();
+      schedule();
+    }
+    const sizes = new ResizeObserver(resize);
+    const observer = new IntersectionObserver(entries => {
+      active = entries[entries.length - 1].isIntersecting;
+      update();
+    });
+    // It is set up a screen and a half ahead, so that the short pause this takes falls into the reading and not into the view.
+    const near = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      near.disconnect();
+      mount();
+    }, { rootMargin: '150% 0px' });
+    observer.observe(frame);
+    near.observe(frame);
+    on(document, 'visibilitychange', update);
+    on(window, 'resize', resize);
+    on(window, 'pagehide', e => e.persisted ? stop() : fallback());
+    on(window, 'pageshow', update);
+    return settled;
+  }
+
+  // Turning a view by hand: dragging, and the run-out after letting go.
+  function hand({ canvas, on, schedule }, { turn, tilt, held }) {
+    let drag, speed = 0, lift = 0;
+    on(canvas, 'mousedown', e => e.preventDefault()); // a click leaves the arrow keys to the page
+    on(canvas, 'pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      drag = e;
+      speed = lift = 0;
+      held();
+    });
+    on(canvas, 'pointermove', e => {
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const dx = (drag.clientX - e.clientX) * 5 / canvas.clientWidth;
+      const dy = (e.clientY - drag.clientY) * 2 / canvas.clientHeight;
+      const ms = Math.max(16, e.timeStamp - drag.timeStamp);
+      speed = clamp(dx * 700 / ms, -3, 3);
+      lift = clamp(dy * 500 / ms, -1, 1);
+      turn(dx);
+      tilt(dy);
+      drag = e;
+      schedule();
+    });
+    on(canvas, 'lostpointercapture', e => {
+      if (e.pointerId !== drag?.pointerId) return;
+      if (e.timeStamp - drag.timeStamp > 90 || motion.matches) speed = lift = 0;
+      drag = null;
+      held();
+      schedule();
+    });
+    return {
+      get holding() { return Boolean(drag); },
+      get coasting() { return Math.abs(speed) + Math.abs(lift) > 0.004; },
+      stop() { speed = lift = 0; },
+      coast(dt) {
+        if (drag) return;
+        const decay = Math.exp(-6 * dt);
+        turn(speed * (1 - decay) / 6);
+        tilt(lift * (1 - decay) / 6);
+        speed *= decay;
+        lift *= decay;
+      },
+    };
+  }
+
+  function label(button, playing, still, what) {
+    const word = playing ? 'Pause' : still;
+    button.querySelector('span').textContent = word;
+    button.classList.toggle('stopped', !playing);
+    button.setAttribute('aria-label', `${word} ${what}`);
+  }
+
+  /* the woods behind the page */
+  function woods(frame) {
+    const page = document.documentElement;
+    const header = document.querySelector('header');
+    const dock = document.querySelector('.dock');
+    const toggle = dock.querySelector('[data-spin]');
+    const pulses = [...document.querySelectorAll('[data-pulse]')];
+    const panels = [...document.querySelectorAll('.panel')];
+    const chapters = [...document.querySelectorAll('.chapter')];
+    // Kept, not asked for in every frame: that can swallow the browser's news that the setting has changed.
+    let reduced = motion.matches;
+    let playing = !reduced, time = 0, age = 10, hover = 0, target = 0;
+    let flow = 0, rush = 0, reach = 1; // how far down the page the woods have turned, how fast, and where the page ends
+    let roam = 0, pitch = 0, homing = false; // turned by hand and by the slow drift
+    let rest = 2.5, cruise = 0; // the first view holds for a moment
+    let grip, wide = 1, high = 1, boxes = [], columns = [], covered = 0, spot;
+
+    const tilt = (delta) => pitch = clamp(pitch + delta, -0.13, 0.16);
+
+    // Where everything lies on the page. Read once per layout, so that scrolling reads nothing.
+    function measure() {
+      const top = window.scrollY;
+      const box = (node) => {
+        const r = node.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top + top, bottom: r.bottom + top };
+      };
+      wide = page.clientWidth;
+      high = frame.clientHeight; // as if a phone's address bar were gone, so that nothing jumps when it goes
+      reach = Math.max(1, page.scrollHeight - high);
+      boxes = panels.map(box);
+      columns = chapters.map((chapter) => {
+        const { left, right, ...rows } = box(chapter);
+        const shift = right < wide * 0.75 ? right / wide / 2 : left > wide * 0.25 ? (left / wide - 1) / 2 : 0;
+        return { ...rows, shift, last: chapter.hasAttribute('data-last') };
+      });
+      spot = dock.getBoundingClientRect();
+      look();
+    }
+    // The controls make way for whatever scrolls under them, and hidden woods stop drifting.
+    function look() {
+      const top = window.scrollY;
+      let area = 0, under = false;
+      for (const box of boxes) {
+        const a = box.top - top, b = box.bottom - top;
+        area += Math.max(0, Math.min(b, high) - Math.max(a, 0)) * (box.right - box.left);
+        under ||= a < spot.bottom + 8 && b > spot.top - 8 && box.left < spot.right + 4 && box.right > spot.left - 4;
+      }
+      covered = area / (wide * high);
+      dock.classList.toggle('away', under && !dock.querySelector(':focus-visible'));
+    }
+    // Beside a column of text the hiker stands in the middle of what it leaves open.
+    function aside() {
+      const home = ease(0.9, 0.995, flow / reach); // the last picture is the first one again
+      let sum = 0;
+      for (const { top, bottom, shift, last } of columns) {
+        const here = ease(top - high, top - high * 0.35, flow) * (last ? 1 - home : 1 - ease(bottom - high * 0.65, bottom, flow));
+        sum += shift * here;
+      }
+      return sum;
+    }
+    // Reduced motion: one still view per chapter instead of a turn.
+    function chapter() {
+      let place = 0;
+      for (const { top, last } of columns) if (window.scrollY > top - high * 0.7) place = last ? reach : top - high * 0.09;
+      return place;
+    }
+
+    function playback(value) {
+      playing = value;
+      grip.stop();
+      label(toggle, playing, 'Spiral', 'forest orbit');
+      toggle.dispatchEvent(new CustomEvent('playback', { bubbles: true, detail: playing }));
+    }
+
+    return stage(frame, {
+      alpha: false,
+      buttons: [toggle, ...pulses],
+      make: () => import('./camp-relay.js').then(module => module.clearing),
+      fit: (view, w, h) => {
+        measure();
+        view.resize(w / h, header.offsetHeight / h, parseFloat(getComputedStyle(frame).minHeight) / h || 1);
+      },
+      bind(tools) {
+        const { canvas, on, schedule } = tools;
+        grip = hand(tools, {
+          turn: delta => roam += delta,
+          tilt,
+          held() {
+            rest = 3;
+            homing = false;
+          },
+        });
+        reduced = motion.matches;
+        playback(!reduced);
+        on(toggle, 'click', () => {
+          playback(!playing);
+          schedule();
+        });
+        on(motion, 'change', e => {
+          reduced = e.matches;
+          playback(!reduced);
+          schedule();
+        });
+        for (const button of pulses) on(button, 'click', () => {
+          if (!reduced || playing) age = 0;
+          else { // one still ring, then none
+            age = 1.1;
+            setTimeout(() => {
+              age = 10;
+              schedule();
+            }, 1800);
+          }
+          schedule();
+        });
+        on(window, 'scroll', () => {
+          look();
+          rest = Math.max(rest, 1);
+          schedule();
+        });
+        on(window, 'pointermove', e => {
+          if (e.pointerType === 'mouse') target = e.clientX * 2 / wide - 1; // the listener turns its head a little
+        });
+        on(page, 'pointerleave', () => target = 0);
+        on(dock, 'focusout', look);
+        on(window, 'resize', measure); // the address bar moves the controls
+        on(canvas, 'keydown', e => {
+          if (e.key === 'ArrowRight') roam += Math.PI / 12;
+          else if (e.key === 'ArrowLeft') roam -= Math.PI / 12;
+          else if (e.key === 'Home') homing = true;
+          else return; // up, down and space scroll, and scrolling turns the woods
+          e.preventDefault();
+          if (e.key !== 'Home') homing = false;
+          rest = 3;
+          grip.stop();
+          schedule();
+        });
+        on(document, 'keydown', e => { // Home on the page scrolls up, and the woods go back with it
+          if (e.key !== 'Home' || e.defaultPrevented || e.target.closest('input, select, textarea, dialog')) return;
+          homing = true;
+          schedule();
+        });
+        const layout = new ResizeObserver(() => {
+          measure();
+          schedule();
+        });
+        layout.observe(document.querySelector('main'));
+        layout.observe(dock); // its buttons appear with the first frame
+      },
+      // Returns 2 while something the visitor did is still moving, 1 for the slow drift, 0 when nothing moves.
+      step(dt) {
+        const calm = reduced && !playing, before = flow;
+        const goal = clamp(calm ? chapter() : window.scrollY, 0, reach);
+        if (calm) {
+          flow = goal;
+          rush = 0;
+        } else if (dt) {
+          // A critically damped spring: wheel notches melt into one glide.
+          const gap = flow - goal, pull = (rush + FOLLOW * gap) * dt, decay = Math.exp(-FOLLOW * dt);
+          const most = FASTEST * reach / SCROLL * dt;
+          const moved = clamp(goal + (gap + pull) * decay - before, -most, most);
+          rush = Math.abs(moved) === most ? moved / dt : (rush - FOLLOW * pull) * decay;
+          flow = before + moved;
+          if (Math.abs(flow - goal) < 0.2 && Math.abs(rush) < 3) {
+            flow = goal;
+            rush = 0;
+          }
+        }
+        const awake = playing && covered < 0.86;
+        if (!grip.holding) {
+          if (homing) {
+            const left = calm ? 0 : Math.exp(-5 * dt);
+            roam *= left;
+            pitch *= left;
+            if (Math.abs(roam) + Math.abs(pitch) < 0.0005) {
+              roam = pitch = 0;
+              homing = false;
+            }
+          } else {
+            grip.coast(dt);
+            // Scrolling takes back a third of what drifting and dragging added, so every chapter keeps its view.
+            roam -= clamp(roam * 1.2, -0.35, 0.35) * Math.abs(flow - before) * SCROLL / reach;
+          }
+          if (awake) {
+            rest = Math.max(0, rest - dt);
+            cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-1.2 * dt)); // ease in and out of the drift
+            roam += DRIFT * cruise * dt;
+            if (!homing) pitch *= Math.exp(-0.3 * cruise * dt);
+          }
+        }
+        roam -= TURN * Math.round(roam / TURN);
+        if (awake) {
+          time += dt;
+          hover += (target - hover) * (1 - Math.exp(-2.5 * dt));
+        }
+        const ringing = age < 4 && !calm;
+        if (ringing) age += dt;
+        return grip.holding || grip.coasting || homing || flow !== goal || ringing ? 2 : awake ? 1 : 0;
+      },
+      pose(view) {
+        view.pose(view.turn + flow / reach * SCROLL + roam + hover * 0.034, pitch, time, hover, age, aside());
+      },
+    });
+  }
+
+  /* the field radio on its card */
   async function receiver(T, scene, renderer) {
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 2);
     const { scene: model } = await new T.GLTFLoader().loadAsync('radio/camp-radio.glb');
@@ -55,215 +569,62 @@
       },
     };
   }
-
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  function observe(root) {
-    const woods = root.dataset.orbit === 'woods';
-    const frame = root.querySelector('.viewport');
-    const canvas = root.querySelector('canvas');
-    const poster = root.querySelector('img');
+  function radio(root, after) {
     const toggle = root.querySelector('[data-spin]');
-    const controls = root.querySelectorAll('button, .orbit-hint');
-    const events = new AbortController();
-    const on = (node, name, fn) => node?.addEventListener(name, fn, { signal: events.signal });
-    let active = false, started = false, disposed = false, ready = false, warming = false, drawn = 0;
-    let width, height, density;
-    let scene, renderer, view, drag, request, previous;
-    let yaw = 0, pitch = 0, time = 0, speed = 0, lift = 0, idle = woods ? 2.5 : 0; // the woods hold their first view for a moment
-    let hover = 0, target = 0, pulse = -10, playing = !motion.matches;
-
-    function release() {
-      const resources = new Set();
-      scene?.traverse((object) => {
-        if (object.geometry) resources.add(object.geometry);
-        if (object.shadow) resources.add(object.shadow);
-        if (!object.material) return;
-        for (const material of [object.material].flat()) {
-          resources.add(material);
-          for (const item of Object.values(material)) if (item?.isTexture) resources.add(item);
-        }
-      });
-      for (const item of resources) item.dispose();
-      view?.dispose?.();
-      renderer?.dispose();
-    }
-    function stop() {
-      cancelAnimationFrame(request);
-      previous = request = undefined;
-    }
-    function fallback(error) {
-      if (disposed) return;
-      disposed = true;
-      observer.disconnect();
-      sizes.disconnect();
-      events.abort();
-      stop();
-      canvas.hidden = true;
-      poster.hidden = false;
-      controls.forEach(item => item.hidden = true);
-      if (!warming) release();
-      if (error) console.warn('3D preview unavailable:', error);
-    }
-
-    function schedule() {
-      if (view && active && !document.hidden && !disposed && !request) request = requestAnimationFrame(draw);
-    }
-    function tilt(delta) {
-      pitch = Math.max(woods ? -0.13 : -1.45, Math.min(woods ? 0.16 : 1.02, pitch + delta));
-    }
-    function draw(now) {
-      request = undefined;
-      if (disposed || !active || document.hidden) return;
-      const dt = previous ? Math.min((now - previous) / 1000, 0.065) : 0;
-      previous = now;
-      if (playing) {
-        time += dt;
-        idle = Math.max(0, idle - dt);
-        if (!drag) {
-          const decay = Math.exp(-6 * dt);
-          yaw += speed * (1 - decay) / 6;
-          tilt(lift * (1 - decay) / 6);
-          speed *= decay;
-          lift *= decay;
-          const cruise = 1 - Math.min(1, idle);
-          yaw += (woods ? 0.085 : 0.16) * cruise * dt;
-          pitch *= Math.exp(-cruise * dt * 0.65);
-        }
-        hover += (target - hover) * (1 - Math.exp(-4 * dt));
-      }
-      view.pose(yaw + hover * 0.034, pitch, time, hover, time - pulse);
-      renderer.render(scene, view.camera);
-      if (!ready && ++drawn > 3) { // the first few still send the scene to the graphics card
-        ready = true;
-        canvas.hidden = false;
-        poster.hidden = true;
-        controls.forEach(item => item.hidden = false);
-      }
-      if (playing || !ready) schedule();
-      else previous = undefined;
-    }
-    function resize() {
-      if (!view || disposed) return;
-      const { clientWidth: w, clientHeight: h } = frame;
-      if (!w || !h) return;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      if (w === width && h === height && ratio === density) return;
-      width = w;
-      height = h;
-      density = ratio;
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(w, h, false);
-      view.resize(w / h);
-      schedule();
-    }
+    let playing = !motion.matches, yaw = 0, pitch = 0, cruise = 0, rest = 0, grip;
+    const tilt = (delta) => pitch = clamp(pitch + delta, -1.45, 1.02);
     function playback(value) {
       playing = value;
-      speed = lift = 0;
-      const label = playing ? 'Pause' : woods ? 'Spiral' : 'Spin';
-      toggle.textContent = label;
-      toggle.classList.toggle('stopped', !playing);
-      toggle.setAttribute('aria-label', label + (woods ? ' forest orbit' : ' radio rotation'));
-      schedule();
+      grip.stop();
+      label(toggle, playing, 'Spin', 'radio rotation');
     }
-    function bind() {
-      on(toggle, 'click', () => playback(!playing));
-      on(motion, 'change', () => playback(!motion.matches));
-      on(root.querySelector('[data-pulse]'), 'click', () => {
-        pulse = playing ? time : time - 1.1;
-        schedule();
-      });
-      on(canvas, 'pointerdown', e => {
-        if (!e.isPrimary || e.button !== 0) return;
-        canvas.setPointerCapture(e.pointerId);
-        drag = e;
-        idle = 3;
-        speed = lift = target = 0;
-      });
-      on(canvas, 'pointermove', e => {
-        if (!drag) {
-          if (e.pointerType === 'mouse') target = e.offsetX * 2 / canvas.clientWidth - 1;
-          return;
-        }
-        if (drag.pointerId !== e.pointerId) return;
-        const dx = (drag.clientX - e.clientX) * 5 / canvas.clientWidth;
-        const dy = (e.clientY - drag.clientY) * 2 / canvas.clientHeight;
-        const ms = Math.max(16, e.timeStamp - drag.timeStamp);
-        speed = Math.max(-3, Math.min(3, dx * 700 / ms));
-        lift = Math.max(-1, Math.min(1, dy * 500 / ms));
-        yaw += dx;
-        tilt(dy);
-        drag = e;
-        schedule();
-      });
-      on(canvas, 'pointerleave', () => target = 0);
-      on(canvas, 'lostpointercapture', e => {
-        if (e.pointerId !== drag?.pointerId) return;
-        if (e.timeStamp - drag.timeStamp > 90) speed = lift = 0;
-        drag = null;
-        idle = 3;
-      });
-      on(canvas, 'keydown', e => {
-        switch (e.key) {
-          case 'ArrowRight': yaw += Math.PI / 12; break;
-          case 'ArrowLeft': yaw -= Math.PI / 12; break;
-          case 'ArrowUp': tilt(0.12); break;
-          case 'ArrowDown': tilt(-0.12); break;
-          case 'Home': yaw = pitch = hover = target = time = 0; pulse = -10; break;
-          default: return;
-        }
-        e.preventDefault();
-        idle = 3;
-        speed = lift = 0;
-        schedule();
-      });
-    }
-    async function mount() {
-      started = true;
-      try {
-        const gl = canvas.getContext('webgl2', { alpha: !woods, antialias: true });
-        if (!gl) return fallback();
-        on(canvas, 'webglcontextlost', () => fallback());
-        const [T, make] = await Promise.all([engine(), woods ? import('./camp-relay.js').then(m => m.clearing) : receiver]);
-        if (disposed) return;
-        renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: !woods });
-        scene = new T.Scene();
-        view = await make(T, scene, renderer);
-        if (disposed) return release();
-        // Where the browser compiles shaders off the main thread, let it finish behind the poster.
-        if (renderer.extensions.has('KHR_parallel_shader_compile')) {
-          warming = true;
-          await renderer.compileAsync(scene, view.camera);
-          warming = false;
-        }
-        if (disposed) return release();
-        if (gl.isContextLost()) return fallback();
-        bind();
+    return stage(root.querySelector('.viewport'), {
+      alpha: true,
+      after,
+      buttons: root.querySelectorAll('button, .orbit-hint'),
+      make: async () => receiver,
+      fit: (view, w, h) => view.resize(w / h),
+      bind(tools) {
+        const { canvas, on, schedule } = tools;
+        grip = hand(tools, { turn: delta => yaw += delta, tilt, held: () => rest = 3 });
         playback(!motion.matches);
-        resize();
-        sizes.observe(frame);
-      } catch (error) {
-        warming = false;
-        fallback(error);
-      }
-    }
-    function update() {
-      if (!active || document.hidden) return stop();
-      if (!started) mount();
-      else if (view) {
-        resize();
-        schedule();
-      }
-    }
-    const sizes = new ResizeObserver(resize);
-    const observer = new IntersectionObserver(entries => {
-      active = entries[entries.length - 1].isIntersecting;
-      update();
+        on(toggle, 'click', () => {
+          playback(!playing);
+          schedule();
+        });
+        on(motion, 'change', () => {
+          playback(!motion.matches);
+          schedule();
+        });
+        on(canvas, 'keydown', e => {
+          switch (e.key) {
+            case 'ArrowRight': yaw += Math.PI / 12; break;
+            case 'ArrowLeft': yaw -= Math.PI / 12; break;
+            case 'ArrowUp': tilt(0.12); break;
+            case 'ArrowDown': tilt(-0.12); break;
+            case 'Home': yaw = pitch = 0; break;
+            default: return;
+          }
+          e.preventDefault();
+          rest = 3;
+          grip.stop();
+          schedule();
+        });
+      },
+      step(dt) {
+        grip.coast(dt);
+        if (playing && !grip.holding) {
+          rest = Math.max(0, rest - dt);
+          cruise += ((rest ? 0 : 1) - cruise) * (1 - Math.exp(-dt));
+          yaw += 0.1 * cruise * dt; // radians a second
+          pitch *= Math.exp(-0.3 * cruise * dt);
+        }
+        return grip.holding || grip.coasting ? 2 : playing ? 1 : 0;
+      },
+      pose: view => view.pose(yaw, pitch),
     });
-    observer.observe(frame);
-    on(document, 'visibilitychange', update);
-    on(window, 'resize', resize);
-    on(window, 'pagehide', e => e.persisted ? stop() : fallback());
-    on(window, 'pageshow', update);
   }
-  document.querySelectorAll('[data-orbit]').forEach(observe);
+
+  const forest = woods(document.querySelector('[data-orbit=woods] .viewport'));
+  radio(document.querySelector('[data-orbit=radio]'), forest); // the radio waits until the woods are up
 })();
